@@ -1,0 +1,1078 @@
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using System.Windows.Media.Animation;
+using Forms=System.Windows.Forms;
+using WpfImage=System.Windows.Controls.Image;
+
+namespace HamirDock;
+
+internal sealed class DockWindow:GlassWindow
+{
+    private const int HandlePx=12;
+    private readonly DispatcherTimer _timer=new(){Interval=TimeSpan.FromMilliseconds(110)};
+    private readonly Border _outer;
+    private readonly Border _shadow;
+    private readonly Grid _root;
+    private readonly Grid _dockGrid=new();
+    private Border? _outerIndicator, _edgeHandle;
+    private bool _shadowVisible=true;
+    private int _padLeftPx,_padRightPx;
+    private System.Windows.Media.Imaging.BitmapSource? _glassRaw;
+    private bool _glassPending;
+    private readonly List<(Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local)> _tiles=new();
+    private readonly List<(DockItem Item,Border Tile)> _tileLookup=new();
+    private readonly Forms.NotifyIcon _tray;
+    private Forms.Screen _screen;
+    private bool _expanded;
+    private bool _allowClose;
+    private bool _holding;
+    private double _progress;
+    private double _linear;
+    private long _lastTouch=Environment.TickCount64;
+    private long _lastScreenProbe;
+    private GlassWindow? _menu;
+    private GroupWindow? _group;
+    private Point _dragStart;
+    private bool _dragArmed;
+    private long _lastDragEnd;
+    private bool _idleNoticeShown;
+    private bool _pulse;
+    private bool _dragMode;
+    private DockItem? _dragItem;
+    private DockItem? _dragTargetItem;
+    private Border? _dragGhost;
+    private int _dragFromIndex=-1;
+    private bool _pulsing;
+    private long _holdStart;
+    private System.Windows.Threading.DispatcherTimer? _holdTimer;
+    private IntPtr _mouseHook;
+    private MouseHookProc? _mouseProc;
+    private delegate IntPtr MouseHookProc(int nCode,IntPtr wParam,IntPtr lParam);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetWindowsHookEx(int idHook,MouseHookProc callback,IntPtr module,uint threadId);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook,int nCode,IntPtr wParam,IntPtr lParam);
+
+    internal DockWindow(DockConfig cfg):base(cfg)
+    {
+        Title="Silo";
+        Topmost=true;
+        ShowActivated=false;
+        WindowStartupLocation=WindowStartupLocation.Manual;
+        Left=-4000;Top=-4000;Opacity=0;
+        _screen=ResolveScreen();
+        _shadow=new Border{Background=System.Windows.Media.Brushes.Black,IsHitTestVisible=false};
+        _outer=Ui.Panel(Config,8,true);
+        _outer.CornerRadius=EdgeRadius();
+        _outer.Margin=new Thickness(0);
+        _outer.Child=_dockGrid;
+        _root=new Grid();
+        _root.Children.Add(_shadow);
+        _root.Children.Add(_outer);
+        Content=_root;
+        _outer.MouseEnter+=(_,_)=>Touch();
+        _root.PreviewMouseMove+=OnDockDragMove;
+        _root.PreviewMouseLeftButtonUp+=OnDockDragEnd;
+        _outer.MouseRightButtonUp+=(_,e)=>{e.Handled=true;OpenMenu();};
+        AllowDrop=true;
+        DragOver+=OnRootDragOver;
+        Drop+=OnRootDrop;
+        var trayMenu=new Forms.ContextMenuStrip();
+        trayMenu.Items.Add("Show Dock",null,(_,_)=>Dispatcher.Invoke(Expand));
+        trayMenu.Items.Add("Add programs...",null,(_,_)=>Dispatcher.Invoke(OpenPicker));
+        trayMenu.Items.Add("Settings...",null,(_,_)=>Dispatcher.Invoke(OpenSettings));
+        trayMenu.Items.Add("Next monitor",null,(_,_)=>Dispatcher.Invoke(NextMonitor));
+        trayMenu.Items.Add("Exit",null,(_,_)=>Dispatcher.Invoke(Exit));
+        _tray=new Forms.NotifyIcon
+        {
+            Icon=LoadTrayIcon(),
+            Visible=true,Text="Silo",ContextMenuStrip=trayMenu
+        };
+        _tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(Expand);
+        _timer.Tick+=(_,_)=>Tick();
+        Loaded+=(_,_)=>
+        {
+            _expanded=Config.AlwaysVisible;
+            _progress=0;
+            Rebuild();
+            Dispatcher.BeginInvoke(new Action(()=>
+            {
+                Place();
+                BeginAnimation(OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(220))
+                    {EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
+                if(_expanded)RequestGlassCapture();
+            }),DispatcherPriority.Loaded);
+            _timer.Start();
+            InstallHoldWatch();
+        };
+        Closing+=(_,e)=>
+        {
+            if(!_allowClose){e.Cancel=true;_expanded=false;_linear=0;_progress=0;Place();}
+        };
+        Closed+=(_,_)=>
+        {
+            _holdTimer?.Stop();
+            if(_mouseHook!=IntPtr.Zero){UnhookWindowsHookEx(_mouseHook);_mouseHook=IntPtr.Zero;}
+        };
+    }
+
+    private static System.Drawing.Icon LoadTrayIcon()
+    {
+        try
+        {
+            var stream=System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/silo.ico"))?.Stream;
+            if(stream!=null){using(stream)return new System.Drawing.Icon(stream,new System.Drawing.Size(32,32));}
+        }
+        catch{}
+        return System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!)??System.Drawing.SystemIcons.Application;
+    }
+    private CornerRadius EdgeRadius()=>Config.Edge=="Right"?new CornerRadius(Config.CornerRadius,0,0,Config.CornerRadius):new CornerRadius(0,Config.CornerRadius,Config.CornerRadius,0);
+    private CornerRadius EdgeRadius(int extra)=>Config.Edge=="Right"?new CornerRadius(Config.CornerRadius+extra,0,0,Config.CornerRadius+extra):new CornerRadius(0,Config.CornerRadius+extra,Config.CornerRadius+extra,0);
+    private void ShadowPadding(out int left,out int top,out int right,out int bottom)
+    {
+        left=top=right=bottom=0;
+        if(Config.ShadowIntensity<=0)return;
+        int extent=Config.ShadowBlur+Config.ShadowSpread;
+        left=Math.Max(0,extent-Config.ShadowX);
+        right=Math.Max(0,extent+Config.ShadowX);
+        top=Math.Max(0,extent-Config.ShadowY);
+        bottom=Math.Max(0,extent+Config.ShadowY);
+    }
+    private Forms.Screen ResolveScreen()
+    {
+        return Forms.Screen.AllScreens.FirstOrDefault(x=>x.DeviceName.Equals(Config.MonitorDevice,StringComparison.OrdinalIgnoreCase))
+            ??Forms.Screen.PrimaryScreen??Forms.Screen.AllScreens[0];
+    }
+    private double TileSize=>Math.Min(Config.IconSize+16,Config.DockWidth-16);
+    private double SectionHeight=>35;
+    private double LayoutHeight(Forms.Screen screen)
+    {
+        var scale=IsLoaded?VisualTreeHelper.GetDpi(this).DpiScaleY:1.0;
+        return Math.Max(185,(screen.WorkingArea.Height-170)/scale);
+    }
+    private double HeightOf(DockItem item)=>item.Kind=="Section"?SectionHeight:TileSize+12;
+    private List<List<DockItem>> Partition()
+    {
+        var result=new List<List<DockItem>>{new()};
+        var y=0.0;
+        var limit=LayoutHeight(_screen);
+        foreach(var item in Config.Items)
+        {
+            double needed=HeightOf(item);
+            if(y+needed>limit && result[^1].Count>0){result.Add(new());y=0;}
+            result[^1].Add(item);y+=needed;
+        }
+        return result;
+    }
+    internal void Rebuild()
+    {
+        _screen=ResolveScreen();
+        Ui.ApplyTheme(Config);
+        // Glass panel = blurred snapshot of what is behind the dock + user tint.
+        ApplyGlass();
+        _outer.CornerRadius=EdgeRadius();
+        _outer.BorderBrush=Ui.Brush(Ui.BorderColor(Config));
+        _outer.BorderThickness=new Thickness(Config.BorderThickness);
+        var dpi=IsLoaded?VisualTreeHelper.GetDpi(this):new DpiScale(1,1);
+        ShadowPadding(out int padLeft,out int padTop,out int padRight,out int padBottom);
+        _outer.Margin=new Thickness(padLeft,padTop,padRight,padBottom);
+        _padLeftPx=(int)Math.Round(padLeft*dpi.DpiScaleX);
+        _padRightPx=(int)Math.Round(padRight*dpi.DpiScaleX);
+        _shadow.CornerRadius=EdgeRadius(Config.ShadowSpread);
+        _shadow.Opacity=Config.ShadowIntensity/100.0;
+        _shadow.Effect=Config.ShadowBlur>0?new System.Windows.Media.Effects.BlurEffect{Radius=Config.ShadowBlur}:null;
+        _shadowVisible=Config.ShadowIntensity>0;
+        _shadow.Margin=new Thickness(
+            padLeft-Config.ShadowSpread+Config.ShadowX,padTop-Config.ShadowSpread+Config.ShadowY,
+            padRight-Config.ShadowSpread-Config.ShadowX,padBottom-Config.ShadowSpread-Config.ShadowY);
+        var cols=Partition();
+        // Avoid windows wider than the screen; the extra columns remain scrollable.
+        var maxCols=Math.Max(1,(int)Math.Floor(_screen.WorkingArea.Width*.72/(Config.DockWidth*dpi.DpiScaleX)));
+        var effective=Math.Min(cols.Count,maxCols);
+        Width=effective*Config.DockWidth+padLeft+padRight;
+        var largest=cols.Count==0?0:cols.Max(c=>c.Sum(i=>i.Kind=="Section"?SectionHeight:TileSize));
+        // Height follows the tallest column but never drops below three cells.
+        var chromeHeight=65.0+76+14;
+        var wantedHeight=chromeHeight+Math.Max(3*TileSize,largest);
+        Height=Math.Min((_screen.WorkingArea.Height-18)/dpi.DpiScaleY-padTop-padBottom,wantedHeight)+padTop+padBottom;
+        _dockGrid.Children.Clear();
+        if(_group!=null&&!Config.Items.Any(i=>ReferenceEquals(i,_group.Group)||i.Children.Any(c=>ReferenceEquals(c,_group.Group))))_group.Close();
+        _tiles.Clear();
+        _tileLookup.Clear();
+        _dockGrid.RowDefinitions.Clear();
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(54)});
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(76)});
+
+        var logoWidth=Math.Min(42,Config.DockWidth-12);
+        var logoRow=new Grid{Margin=new Thickness(0,5,0,0),Background=System.Windows.Media.Brushes.Transparent,Cursor=Cursors.Hand};
+        var logo=Ui.Logo(logoWidth,logoWidth);
+        logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Center;
+        logo.IsHitTestVisible=false;
+        logoRow.Children.Add(logo);
+        // The product mark is a fixed shortcut into settings: it is never draggable or removable.
+        logoRow.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;Touch();OpenSettings();};
+        logoRow.MouseEnter+=(_,_)=>{Touch();logo.Opacity=.82;};
+        logoRow.MouseLeave+=(_,_)=>logo.Opacity=1;
+        Grid.SetRow(logoRow,0);_dockGrid.Children.Add(logoRow);
+        var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Top};
+        var ordered=Config.Edge=="Right"?cols.AsEnumerable().Reverse().ToArray():cols.ToArray();
+        int runId=0;
+        foreach(var list in ordered)
+        {
+            var stack=new StackPanel{Orientation=Orientation.Vertical,Width=Config.DockWidth,HorizontalAlignment=HorizontalAlignment.Center};
+            var runs=SplitRuns(list);
+            for(int r=0;r<runs.Count;r++)
+            {
+                var run=runs[r];
+                var titled=run.Header!=null&&!string.IsNullOrWhiteSpace(run.Header.Name);
+                // Titled sections underline their title; untitled ones get a boundary
+                // line, and the first/last section in a column stays open.
+                if(titled)stack.Children.Add(MakeSection(run.Header!));
+                else if(r>0)stack.Children.Add(MakeSeparator());
+                int local=0;
+                foreach(var item in run.Items)
+                {
+                    stack.Children.Add(MakeTile(item,runId,local));
+                    local++;
+                }
+                if(!titled&&run.Header!=null&&r<runs.Count-1)stack.Children.Add(MakeSeparator());
+                runId++;
+            }
+            content.Children.Add(stack);
+        }
+        var clip=new ScrollViewer
+        {
+            Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Disabled,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Hidden,
+            PanningMode=PanningMode.HorizontalOnly,Background=System.Windows.Media.Brushes.Transparent
+        };
+        Grid.SetRow(clip,1);_dockGrid.Children.Add(clip);
+        if(Config.Edge=="Right")Dispatcher.BeginInvoke(new Action(clip.ScrollToRightEnd),DispatcherPriority.Loaded);
+        var footer=new Grid{Margin=new Thickness(0,7,0,8)};
+        footer.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(11,0,11,0),
+            Background=Ui.B(95,190,200,214),IsHitTestVisible=false});
+        var addGlyph=IconShapes.Plus(22,Ui.Brush(Ui.BorderColor(Config)));
+        var add=new Border{Width=Math.Min(62,Config.DockWidth-20),Height=50,Background=System.Windows.Media.Brushes.Transparent,
+            Cursor=Cursors.Hand,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
+            Child=addGlyph};
+        add.MouseEnter+=(_,_)=>addGlyph.Opacity=.72;
+        add.MouseLeave+=(_,_)=>addGlyph.Opacity=1;
+        add.MouseLeftButtonUp+=(_,e)=>{e.Handled=true;OpenPicker();};
+        footer.Children.Add(add);
+        Grid.SetRow(footer,2);_dockGrid.Children.Add(footer);
+        // A collapsed trigger must stay on the physical screen edge, but the
+        // expanded active indicator belongs to the OUTER edge of the dock.
+        // The former is right-aligned on a right dock; the latter is left-aligned.
+        if(_edgeHandle!=null)_root.Children.Remove(_edgeHandle);
+        _edgeHandle=new Border{Width=5,Height=64,Background=Ui.Brush(Ui.BorderColor(Config)),
+            CornerRadius=new CornerRadius(2.5),
+            HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
+            Margin=Config.Edge=="Right"?new Thickness(4,0,0,0):new Thickness(0,0,4,0),
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+        _root.Children.Add(_edgeHandle);
+        _outerIndicator=new Border{Width=4,Height=55,Background=Ui.Brush(Ui.BorderColor(Config)),
+            CornerRadius=new CornerRadius(2),
+            HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
+            Margin=Config.Edge=="Right"?new Thickness(-2,0,0,0):new Thickness(0,0,-2,0),
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+        Grid.SetRowSpan(_outerIndicator,3);_dockGrid.Children.Add(_outerIndicator);
+        UpdateIndicators();
+        Dispatcher.BeginInvoke(new Action(()=>{ClipWindow();Place();}),DispatcherPriority.Loaded);
+    }
+    private static List<(DockItem? Header,List<DockItem> Items)> SplitRuns(List<DockItem> items)
+    {
+        var runs=new List<(DockItem? Header,List<DockItem> Items)>{(null,new List<DockItem>())};
+        foreach(var item in items)
+        {
+            if(item.Kind=="Section")runs.Add((item,new List<DockItem>()));
+            else runs[^1].Items.Add(item);
+        }
+        return runs.Where(x=>x.Header!=null||x.Items.Count>0).ToList();
+    }
+    private FrameworkElement MakeSeparator()
+    {
+        var host=new Grid{Height=Math.Max(13,Ui.DividerThickness+8)};
+        host.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,10,0),
+            Background=Ui.WithAlpha(120,Ui.AccentColor)});
+        return host;
+    }
+    private FrameworkElement MakeSection(DockItem item)
+    {
+        var stack=new StackPanel{Height=SectionHeight,Margin=new Thickness(0,2,0,0),Tag=item};
+        var label=Ui.Text(item.Name,10,true,Ui.Brush(Ui.SoftGold));
+        label.Opacity=.9;label.HorizontalAlignment=HorizontalAlignment.Center;label.Margin=new Thickness(6,0,6,0);
+        label.TextTrimming=TextTrimming.CharacterEllipsis;
+        stack.Children.Add(label);
+        stack.Children.Add(new Border{Height=Ui.DividerThickness,Margin=new Thickness(10,3,10,0),Background=Ui.WithAlpha(120,Ui.AccentColor)});
+        AttachDragEvents(stack,item);
+        return stack;
+    }
+    private FrameworkElement MakeTile(DockItem item,int section,int local)
+    {
+        var size=TileSize;
+        var idle=IdleManager.IsIdle(item);
+        var framed=item.Kind=="Group";
+        var cellPadding=framed?8.0:6.0;
+        // No outer gap between tiles: the hit area is edge-to-edge so hovering
+        // never drops between icons. Breathing room comes from inner padding.
+        var frame=new Border{CornerRadius=new CornerRadius(10),Background=System.Windows.Media.Brushes.Transparent};
+        if(framed)
+        {
+            frame.Background=Ui.B(45,99,115,139);
+            frame.BorderBrush=Ui.B(60,198,209,229);
+            frame.BorderThickness=new Thickness(1);
+        }
+        var tile=new Border
+        {
+            Width=size,Height=size,Padding=new Thickness(cellPadding),
+            HorizontalAlignment=HorizontalAlignment.Center,Cursor=Cursors.Hand,Tag=item,
+            Background=System.Windows.Media.Brushes.Transparent
+        };
+        var inner=new Grid();
+        if(item.Kind=="Group")
+        {
+            inner.Children.Add(IconShapes.Groups(Math.Max(18,size*.5),Ui.Brush(Ui.SoftGold)));
+            var count=new Border{Background=Ui.B(230,128,95,25),CornerRadius=new CornerRadius(9),
+                HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,
+                Margin=new Thickness(1),Padding=new Thickness(5,1,5,1),Child=Ui.Text(item.Children.Count.ToString(),9,true)};
+            inner.Children.Add(count);
+        }
+        else
+        {
+            var iconSize=size-2*cellPadding-1;
+            var custom=Ui.CustomIcon(item);
+            bool folder=Directory.Exists(item.Path);
+            ImageSource? artwork=custom??(folder?null:Ui.PathIcon(item.Path));
+            if(artwork!=null)
+            {
+                var image=new WpfImage{Source=artwork,Width=iconSize,Height=iconSize,Stretch=Stretch.Uniform,SnapsToDevicePixels=true,
+                    Opacity=idle?.42:1,
+                    HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+                RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+                image.Effect=IconGlow();
+                inner.Children.Add(image);
+            }
+            else if(folder)
+            {
+                var folderIcon=IconShapes.Folder(iconSize-2,Ui.Brush(Ui.SoftGold));
+                folderIcon.Opacity=idle?.42:1;
+                folderIcon.Effect=IconGlow();
+                inner.Children.Add(folderIcon);
+            }
+            else
+            {
+                var glyph=new TextBlock{Text="◈",FontSize=size/2,Foreground=Ui.Brush(Ui.SoftGold),Opacity=idle?.42:1,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+                glyph.Effect=IconGlow();
+                inner.Children.Add(glyph);
+            }
+            if(idle)
+            {
+                var badge=new Border{Background=Ui.B(235,38,92,160),CornerRadius=new CornerRadius(8),IsHitTestVisible=false,
+                    HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,
+                    Margin=new Thickness(0,0,0,1),Padding=new Thickness(5,1,5,1),Child=Ui.Text("Idle",8.5,true)};
+                inner.Children.Add(badge);
+            }
+        }
+        if(item.Locked)
+        {
+            var lockBadge=new TextBlock{Text="\uE72E",FontFamily=new FontFamily("Segoe MDL2 Assets"),FontSize=Math.Max(9,size*.22),
+                Foreground=Ui.Brush(Ui.SoftGold),Opacity=.9,IsHitTestVisible=false,
+                HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,2,3,0)};
+            inner.Children.Add(lockBadge);
+        }
+        frame.Child=inner;
+        tile.Child=frame;
+        _tileLookup.Add((item,tile));
+        tile.MouseEnter+=(_,_)=>{Touch();if(framed){frame.BorderBrush=Ui.Brush(Ui.Accent(Config));frame.Background=Ui.B(94,149,119,56);}};
+        tile.MouseLeave+=(_,_)=>{if(framed){frame.BorderBrush=Ui.B(60,198,209,229);frame.Background=Ui.B(45,99,115,139);}};
+        tile.MouseLeftButtonUp+=(_,e)=>
+        {
+            if(_dragArmed||Environment.TickCount64-_lastDragEnd<350){_dragArmed=false;return;}
+            if(item.Kind=="Group")OpenGroup(item);
+            else{Bounce(item);ActivateOrLaunch(item);}
+        };
+        if(!framed)
+        {
+            var scale=new ScaleTransform(1,1);
+            var shift=new TranslateTransform(0,0);
+            tile.RenderTransformOrigin=new Point(.5,.5);
+            tile.RenderTransform=new TransformGroup{Children={scale,shift}};
+            int index=_tiles.Count;
+            _tiles.Add((tile,scale,shift,index,section,local));
+            tile.MouseEnter+=(_,_)=>{Touch();HoverTile(index);};
+            tile.MouseLeave+=(_,_)=>UnhoverTiles();
+        }
+        AttachDragEvents(tile,item);
+        return tile;
+    }
+    private const int ScaleDurationMs=240;
+    // Thin accent-coloured halo that reads like a soft border under the icon.
+    private System.Windows.Media.Effects.DropShadowEffect IconGlow()
+        =>new(){Color=Ui.BorderColor(Config),ShadowDepth=0,BlurRadius=5,Opacity=1};
+    private void HoverTile(int index)
+    {
+        var hovered=_tiles.FirstOrDefault(t=>t.Index==index);
+        foreach(var entry in _tiles)
+        {
+            // Hover is scoped to the tile's own section; every other section rests.
+            if(entry.Section!=hovered.Section)
+            {
+                RestTile(entry);
+                continue;
+            }
+            if(entry.Index==index)
+            {
+                Animate(entry.Shift,TranslateTransform.YProperty,0,ScaleDurationMs,EasingMode.EaseOut);
+                Animate(entry.Scale,ScaleTransform.ScaleXProperty,1.04,ScaleDurationMs,EasingMode.EaseOut);
+                Animate(entry.Scale,ScaleTransform.ScaleYProperty,1.04,ScaleDurationMs,EasingMode.EaseOut);
+            }
+            else
+            {
+                int distance=Math.Abs(entry.Local-hovered.Local);
+                double shrink=Math.Min(.9,distance*0.06);
+                // Shrinking happens around each tile's centre, which widens the visual gap;
+                // compensate that plus the 4px-per-step approach toward the hovered icon.
+                double approach=distance*4+shrink*entry.Tile.Width*0.5;
+                double pull=Math.Min(40,approach)*Math.Sign(hovered.Local-entry.Local);
+                Animate(entry.Scale,ScaleTransform.ScaleXProperty,1-shrink,ScaleDurationMs,EasingMode.EaseOut);
+                Animate(entry.Scale,ScaleTransform.ScaleYProperty,1-shrink,ScaleDurationMs,EasingMode.EaseOut);
+                Animate(entry.Shift,TranslateTransform.YProperty,pull,ScaleDurationMs,EasingMode.EaseOut);
+            }
+        }
+    }
+    private void RestTile((Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local) entry)
+    {
+        if(Math.Abs(entry.Scale.ScaleX-1)>0.001)Animate(entry.Scale,ScaleTransform.ScaleXProperty,1,ScaleDurationMs,EasingMode.EaseOut);
+        if(Math.Abs(entry.Scale.ScaleY-1)>0.001)Animate(entry.Scale,ScaleTransform.ScaleYProperty,1,ScaleDurationMs,EasingMode.EaseOut);
+        if(Math.Abs(entry.Shift.Y)>0.05)Animate(entry.Shift,TranslateTransform.YProperty,0,ScaleDurationMs,EasingMode.EaseOut);
+    }
+    private void UnhoverTiles()
+    {
+        foreach(var entry in _tiles)RestTile(entry);
+    }
+    // Live reorder: the icon follows the cursor, other icons open a gap, drop bounces home.
+    private bool StartDockDrag(DockItem item,FrameworkElement tile)
+    {
+        if(tile is not Border border)return false;
+        var entry=_tiles.FirstOrDefault(t=>ReferenceEquals(t.Tile,border));
+        if(entry.Tile==null)return false;
+        _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;
+        _dragGhost=new Border{Width=border.ActualWidth,Height=border.ActualHeight,CornerRadius=new CornerRadius(10),
+            Background=new VisualBrush(border),Opacity=.82,IsHitTestVisible=false,
+            HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
+            RenderTransform=new TranslateTransform()};
+        _root.Children.Add(_dragGhost);
+        border.Opacity=.35;
+        var start=border.TransformToAncestor(_root).TransformBounds(new Rect(0,0,border.ActualWidth,border.ActualHeight));
+        if(_dragGhost.RenderTransform is TranslateTransform init){init.X=start.X;init.Y=start.Y;}
+        Mouse.Capture(_root,CaptureMode.SubTree);
+        return true;
+    }
+    private void OnDockDragMove(object sender,MouseEventArgs e)
+    {
+        if(!_dragMode||_dragGhost==null)return;
+        var point=e.GetPosition(_root);
+        if(_dragGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_dragGhost.Width/2;tr.Y=point.Y-_dragGhost.Height/2;}
+        if(_dragTargetItem==null){var first=FindEntryAt(point);if(first.Tile!=null){PreviewReorderGap(first.Index);}}
+        var hit=FindEntryAt(point);
+        if(hit.Tile==null)return;
+        var target=hit.Tile.Tag as DockItem;
+        if(target==null||ReferenceEquals(target,_dragTargetItem))return;
+        _dragTargetItem=target;
+        PreviewReorderGap(hit.Index);
+    }
+    private void PreviewReorderGap(int to)
+    {
+        int from=_dragFromIndex;
+        foreach(var entry in _tiles)
+        {
+            if(entry.Index==from)continue;
+            double shift=0;
+            if(from<to&&entry.Index>from&&entry.Index<=to)shift=-TileSize;
+            else if(from>to&&entry.Index>=to&&entry.Index<from)shift=TileSize;
+            Animate(entry.Shift,TranslateTransform.YProperty,shift,140,EasingMode.EaseOut);
+        }
+    }
+    private (Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local) FindEntryAt(Point point)
+    {
+        foreach(var entry in _tiles)
+        {
+            try
+            {
+                var bounds=entry.Tile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,entry.Tile.ActualWidth,entry.Tile.ActualHeight));
+                if(bounds.Contains(point))return entry;
+            }
+            catch{}
+        }
+        return default;
+    }
+    private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
+    {
+        if(!_dragMode)return;
+        var point=e.GetPosition(_root);
+        var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
+        if(ghost!=null)_root.Children.Remove(ghost);
+        if(Mouse.Captured!=null)Mouse.Capture(null);
+        foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
+        var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;Touch();
+        if(source==null)return;
+        var targetHit=FindEntryAt(point);
+        var target=targetHit.Tile!=null?targetHit.Tile.Tag as DockItem:_dragTargetItem;
+        if(target==null||ReferenceEquals(target,source))return;
+        if(!Config.Items.Contains(source)||!Config.Items.Contains(target))return;
+        bool after=point.Y>targetHit.Tile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,targetHit.Tile.ActualWidth,targetHit.Tile.ActualHeight)).Top+targetHit.Tile.ActualHeight/2;
+        Config.Items.Remove(source);
+        int index=Config.Items.IndexOf(target);
+        if(index>=0)Config.Items.Insert(after?Math.Min(index+1,Config.Items.Count):index,source);
+        SaveAndRefresh();
+        Dispatcher.BeginInvoke(new Action(()=>Bounce(source)),System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+    private void Bounce(DockItem item)
+    {
+        var entry=_tiles.FirstOrDefault(t=>ReferenceEquals(t.Tile.Tag,item));
+        if(entry.Scale==null)return;
+        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(340)};
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromTimeSpan(TimeSpan.Zero)));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0.9,KeyTime.FromPercent(0.3)));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1.06,KeyTime.FromPercent(0.65)));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(1)));
+        entry.Scale.BeginAnimation(ScaleTransform.ScaleXProperty,frames);
+        entry.Scale.BeginAnimation(ScaleTransform.ScaleYProperty,frames);
+    }
+    private static void Animate(IAnimatable target,DependencyProperty property,double to,int milliseconds,EasingMode mode=EasingMode.EaseOut)
+        =>target.BeginAnimation(property,new DoubleAnimation(to,TimeSpan.FromMilliseconds(milliseconds))
+            {EasingFunction=new QuadraticEase{EasingMode=mode}});
+    private void AttachDragEvents(FrameworkElement tile,DockItem item)
+    {
+        tile.PreviewMouseLeftButtonDown+=(_,e)=>{_dragStart=e.GetPosition(tile);_dragArmed=false;};
+        tile.PreviewMouseMove+=(_,e)=>
+        {
+            if(item.Locked||_dragMode)return;
+            if(e.LeftButton!=MouseButtonState.Pressed)return;
+            if((e.GetPosition(tile)-_dragStart).Length<Math.Max(SystemParameters.MinimumHorizontalDragDistance,SystemParameters.MinimumVerticalDragDistance))return;
+            if(StartDockDrag(item,tile))return;
+            _dragArmed=true;_holding=true;
+            try
+            {
+                var data=new System.Windows.DataObject("HamirDock.Internal",item.Id);
+                System.Windows.DragDrop.DoDragDrop(tile,data,DragDropEffects.Move);
+            }
+            finally{_holding=false;_dragArmed=false;_lastDragEnd=Environment.TickCount64;Touch();}
+        };
+        tile.MouseRightButtonUp+=(_,e)=>{e.Handled=true;OpenItemMenu(item,tile);};
+        tile.AllowDrop=true;
+        tile.DragOver+=(_,e)=>
+        {
+            e.Effects=e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:
+                e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
+            e.Handled=true;Touch();
+        };
+        tile.Drop+=(_,e)=>{e.Handled=true;TileDrop(item,e,tile);};
+    }
+    private void OnRootDragOver(object sender,DragEventArgs e)
+    {
+        e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
+            e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:DragDropEffects.None;
+        e.Handled=true;Touch();
+    }
+    private void OnRootDrop(object sender,DragEventArgs e)
+    {
+        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) && e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
+            AddPaths(files);
+        else if(e.Data.GetDataPresent("HamirDock.Internal") && e.Data.GetData("HamirDock.Internal") is string id)
+        {
+            var source=Locate(id,out var parent);
+            if(source!=null && parent!=null){parent.Remove(source);Config.Items.Add(source);SaveAndRefresh();}
+        }
+        e.Handled=true;
+    }
+    private void TileDrop(DockItem target,DragEventArgs e,FrameworkElement visual)
+    {
+        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+        {
+            if(e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
+                AddPaths(files,target.Kind=="Group"?target:null);
+            return;
+        }
+        if(!e.Data.GetDataPresent("HamirDock.Internal") || e.Data.GetData("HamirDock.Internal") is not string id)return;
+        var source=Locate(id,out var parent);
+        if(source==null||parent==null||source==target)return;
+        var p=e.GetPosition(visual);
+        bool center=target.Kind=="Group" || (p.Y>visual.ActualHeight*.27&&p.Y<visual.ActualHeight*.73);
+        if(target.Kind=="Group"&&source.Kind=="App")
+        {
+            parent.Remove(source);target.Children.Add(source);CleanupGroups();SaveAndRefresh();return;
+        }
+        if(center && target.Kind=="App" && source.Kind=="App")
+        {
+            var name=PromptWindow.Ask(this,"Name your new group","New group");
+            if(name==null)return;
+            parent.Remove(source);
+            int targetIndex=Config.Items.IndexOf(target);
+            if(targetIndex<0)return;
+            Config.Items.RemoveAt(targetIndex);
+            Config.Items.Insert(targetIndex,new DockItem{Kind="Group",Name=name,Children=new(){target,source}});
+            CleanupGroups();SaveAndRefresh();return;
+        }
+        // Pointer near top/bottom of a tile means reorder, not group.
+        parent.Remove(source);
+        int index=Config.Items.IndexOf(target);
+        if(index<0){Config.Items.Add(source);}else Config.Items.Insert(index+(p.Y>visual.ActualHeight/2?1:0),source);
+        CleanupGroups();SaveAndRefresh();
+    }
+    internal DockItem? Locate(string id,out List<DockItem>? parent)
+    {
+        var found=Config.Items.FirstOrDefault(i=>i.Id==id);
+        if(found!=null){parent=Config.Items;return found;}
+        foreach(var group in Config.Items.Where(i=>i.Kind=="Group"))
+        {
+            found=group.Children.FirstOrDefault(i=>i.Id==id);
+            if(found!=null){parent=group.Children;return found;}
+        }
+        parent=null;return null;
+    }
+    private void CleanupGroups()
+    {
+        // Named folders remain present even when their last app is moved out.
+    }
+    internal void SaveAndRefresh()
+    {
+        try{ConfigStore.Save(Config);}catch(Exception ex){Ui.Message(this,"Could not save settings:\n"+ex.Message);}
+        Rebuild();Touch();
+    }
+    internal void AddPaths(IEnumerable<string> paths,DockItem? group=null)
+    {
+        bool changed=false;
+        var added=new List<DockItem>();
+        foreach(var value in paths)
+        {
+            string path;
+            try{path=Path.GetFullPath(value);}catch{continue;}
+            if(!File.Exists(path)&&!Directory.Exists(path))continue;
+            var label=System.IO.Path.GetFileNameWithoutExtension(path.TrimEnd('\\','/'));
+            // A shortcut points at the real program/folder — keep that native location.
+            if(string.Equals(System.IO.Path.GetExtension(path),".lnk",StringComparison.OrdinalIgnoreCase))
+            {
+                var target=DesktopLinks.ResolveShortcut(path);
+                if(!string.IsNullOrWhiteSpace(target)&&(File.Exists(target)||Directory.Exists(target)))path=target;
+            }
+            if(Exists(path))continue;
+            var entry=new DockItem{Kind="App",Name=label,Path=path};
+            if(group!=null)group.Children.Add(entry);else Config.Items.Add(entry);
+            added.Add(entry);changed=true;
+        }
+        if(changed)SaveAndRefresh();
+        Expand();
+        QueueDesktopCheck(added.ToArray());
+    }
+    internal void AddCatalogApps(IEnumerable<CatalogApp> apps,DockItem? group=null)
+    {
+        var changed=false;
+        var added=new List<DockItem>();
+        foreach(var app in apps)
+        {
+            if(string.IsNullOrWhiteSpace(app.Path)||Exists(app.Path))continue;
+            var item=new DockItem{Kind="App",Name=app.Name,Path=app.Path};
+            if(group!=null)group.Children.Add(item);else Config.Items.Add(item);
+            added.Add(item);changed=true;
+        }
+        if(changed)SaveAndRefresh();
+        Expand();
+        QueueDesktopCheck(added.ToArray());
+    }
+    // Deferred so the drag source (Explorer, a picker dialog) has already returned.
+    private void QueueDesktopCheck(DockItem[] added)
+    {
+        if(added.Length==0)return;
+        Dispatcher.BeginInvoke(new Action(()=>DesktopLinks.HandleAdded(this,Config,added)),System.Windows.Threading.DispatcherPriority.Background);
+    }
+    private bool Exists(string path)=>Config.Items.Any(i=>i.Kind=="App"&&string.Equals(i.Path,path,StringComparison.OrdinalIgnoreCase) || i.Kind=="Group"&&i.Children.Any(c=>string.Equals(c.Path,path,StringComparison.OrdinalIgnoreCase)));
+    private void Launch(DockItem item)
+    {
+        try
+        {
+            if(item.Path.StartsWith("shell:AppsFolder\\",StringComparison.OrdinalIgnoreCase))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe",item.Path){UseShellExecute=true});
+            }
+            else
+            {
+                if(!File.Exists(item.Path)&&!Directory.Exists(item.Path))throw new FileNotFoundException("File or shortcut no longer exists.",item.Path);
+                Process.Start(new ProcessStartInfo(item.Path){UseShellExecute=true,WorkingDirectory=Directory.Exists(item.Path)?item.Path:Path.GetDirectoryName(item.Path)??""});
+            }
+            Touch();
+        }
+        catch(Exception ex){Ui.Message(this,ex.Message,"Cannot launch application");}
+    }
+    internal void SendToIdle(DockItem item)
+    {
+        if(!IdleManager.IsRunning(item)){Ui.Message(this,"The application is not running.","Send to Idle");return;}
+        if(!_idleNoticeShown)
+        {
+            _idleNoticeShown=true;
+            var answer=System.Windows.MessageBox.Show(this,
+                "While an application is Idle, its unsaved work stays only in memory. Save first — a crash or restart loses it.\n\nSend the running application to Idle?",
+                "Send to Idle",MessageBoxButton.OKCancel,MessageBoxImage.Warning);
+            if(answer!=MessageBoxResult.OK)return;
+        }
+        if(!IdleManager.TrySendToIdle(item,out var error))Ui.Message(this,error,"Send to Idle");
+        Rebuild();Touch();
+    }
+    internal void ActivateItem(DockItem item)
+    {
+        if(!IdleManager.TryActivate(item,out var error) && error.Length>0)Ui.Message(this,error,"Activate");
+        Rebuild();Touch();
+    }
+    internal void ActivateOrLaunch(DockItem item)
+    {
+        if(IdleManager.IsIdle(item))ActivateItem(item);
+        else Launch(item);
+    }
+    private void OpenGroup(DockItem item)
+    {
+        if(_group!=null)
+        {
+            var same=ReferenceEquals(_group.Group,item);
+            _group.Close();
+            if(same)return;
+        }
+        var flyout=new GroupWindow(Config,item,ActivateOrLaunch,()=>SaveAndRefresh());
+        _group=flyout;
+        flyout.Owner=this;flyout.Closed+=(_,_)=>{_group=null;_holding=false;Touch();};
+        flyout.Show();
+        PlaceGroup(flyout,item);
+        _holding=true;
+    }
+    private void PlaceGroup(GroupWindow flyout,DockItem item)
+    {
+        var dpi=VisualTreeHelper.GetDpi(this);
+        flyout.Left=Config.Edge=="Right"?Left-flyout.Width-14:Left+Width+14;
+        double top=Top+76;
+        var tile=_tileLookup.FirstOrDefault(t=>ReferenceEquals(t.Item,item));
+        if(tile.Tile!=null)
+            top=tile.Tile.PointToScreen(new Point(0,0)).Y/dpi.DpiScaleY-18;
+        var area=_screen.WorkingArea;
+        flyout.Top=Math.Max(area.Top+8,Math.Min(top,area.Bottom-flyout.Height-8));
+    }
+    private void OpenItemMenu(DockItem item,FrameworkElement source)
+    {
+        var entries=new List<MenuEntry>();
+        entries.Add(new MenuEntry{Label=item.Locked?"Unlock icon":"Lock icon",Glyph=item.Locked?"\uE785":"\uE72E",Action=()=>
+        {
+            item.Locked=!item.Locked;SaveAndRefresh();Touch();
+        }});
+        if(item.Kind=="Group")
+        {
+            entries.Add(new MenuEntry{Label="Open group",Glyph="\uE838",Action=()=>OpenGroup(item)});
+            entries.Add(new MenuEntry{Label="Rename group...",Glyph="\uE70F",Action=()=>Rename(item)});
+        }
+        else if(item.Kind=="Section")entries.Add(new MenuEntry{Label="Rename section...",Glyph="\uE70F",Action=()=>Rename(item)});
+        else
+        {
+            if(IdleManager.IsIdle(item))entries.Add(new MenuEntry{Label="Activate (resume)",Glyph="\uE768",Action=()=>ActivateItem(item)});
+            else if(IdleManager.IsRunning(item))entries.Add(new MenuEntry{Label="Send to Idle",Glyph="\uE769",Action=()=>SendToIdle(item)});
+            entries.Add(new MenuEntry{Label="Launch",Glyph="\uE768",Action=()=>Launch(item)});
+            entries.Add(new MenuEntry{Label="Rename shortcut...",Glyph="\uE70F",Action=()=>Rename(item)});
+        }
+        entries.Add(new MenuEntry{Label="Move up",Glyph="\uE74A",Action=()=>MoveBy(item,-1)});
+        entries.Add(new MenuEntry{Label="Move down",Glyph="\uE74B",Action=()=>MoveBy(item,1)});
+        if(item.Kind=="Group")entries.Add(new MenuEntry{Label="Ungroup (keep applications)",Glyph="\uE8B7",Action=()=>Ungroup(item)});
+        if(!item.Locked)entries.Add(new MenuEntry{Label="Remove from dock",Glyph="\uE74D",Danger=true,Action=()=>
+        {
+            Config.Items.Remove(item);SaveAndRefresh();
+            Dispatcher.BeginInvoke(new Action(()=>DesktopLinks.OfferShortcuts(this,Config,item)),System.Windows.Threading.DispatcherPriority.Background);
+        }});
+        _holding=true;Expand();
+        OpenPopupMenu(entries,()=>{_holding=false;Touch();});
+    }
+    private void Ungroup(DockItem group)
+    {
+        int n=Config.Items.IndexOf(group);if(n<0)return;
+        Config.Items.RemoveAt(n);Config.Items.InsertRange(n,group.Children);SaveAndRefresh();
+    }
+    private void MoveBy(DockItem item,int delta)
+    {
+        int n=Config.Items.IndexOf(item);int next=n+delta;
+        if(n<0||next<0||next>=Config.Items.Count)return;
+        Config.Items.RemoveAt(n);Config.Items.Insert(next,item);SaveAndRefresh();
+    }
+    private void Rename(DockItem item)
+    {
+        var name=PromptWindow.Ask(this,"Rename "+item.Kind.ToLowerInvariant(),item.Name);
+        if(name!=null){item.Name=name;SaveAndRefresh();}
+    }
+    internal void CreateGroup()
+    {
+        var name=PromptWindow.Ask(this,"New group name","My tools");
+        if(name!=null){Config.Items.Add(new DockItem{Kind="Group",Name=name});SaveAndRefresh();}
+    }
+    internal void CreateSection()
+    {
+        var name=PromptWindow.Ask(this,"Section title","Development");
+        if(name!=null){Config.Items.Add(new DockItem{Kind="Section",Name=name});SaveAndRefresh();}
+    }
+    internal void OpenPicker()
+    {
+        _holding=true;Expand();
+        try
+        {
+            var dialog=new PickerWindow(Config);
+            dialog.Owner=this;
+            if(dialog.ShowDialog()==true)AddCatalogApps(dialog.SelectedApps);
+        }
+        finally{_holding=false;Touch();}
+    }
+    internal void OpenFolder()
+    {
+        using var dlg=new Forms.FolderBrowserDialog{Description="Select a folder to pin to Silo"};
+        _holding=true;
+        try{if(dlg.ShowDialog()==Forms.DialogResult.OK)AddPaths(new[]{dlg.SelectedPath});}
+        finally{_holding=false;Touch();}
+    }
+    internal void OpenSettings()
+    {
+        _holding=true;Expand();
+        var backup=Config.Clone();
+        try
+        {
+            var dialog=new SettingsWindow(Config,()=>Rebuild(),()=>_screen);
+            dialog.Owner=this;
+            if(dialog.ShowDialog()==true)SaveAndRefresh();
+            else{Config.ApplyFrom(backup);Rebuild();}
+        }
+        finally{_holding=false;Touch();}
+    }
+    internal void OpenMenu()
+    {
+        if(_menu!=null){_menu.Close();return;}
+        _holding=true;Expand();
+        var menu=new DockMenuWindow(this,Config);
+        _menu=menu;menu.Owner=this;
+        menu.Closed+=(_,_)=>{_menu=null;_holding=false;Touch();};
+        menu.Show();
+        // Keep menu on screen, left of a right-edge dock.
+        var left=Config.Edge=="Right"?Left-menu.Width-12:Left+Width+12;
+        var area=_screen.WorkingArea;
+        menu.Left=Math.Clamp(left,area.Left+3,Math.Max(area.Left+3,area.Right-menu.Width-3));
+        menu.Top=Math.Clamp(Top+40,area.Top+4,Math.Max(area.Top+4,area.Bottom-menu.Height-4));
+        menu.Activate();
+    }
+    internal void SetEdge(string edge){Config.Edge=edge;SaveAndRefresh();}
+    internal void ToggleVisible(){Config.AlwaysVisible=!Config.AlwaysVisible;SaveAndRefresh();}
+    internal void ToggleStartup()
+    {
+        try{Startup.Set(!Startup.Enabled());}
+        catch(Exception ex){Ui.Message(this,ex.Message,"Startup");}
+    }
+    internal void SetScreen(Forms.Screen target)
+    {
+        Config.MonitorDevice=target.DeviceName;Config.FollowActiveMonitor=false;
+        _screen=target;SaveAndRefresh();Expand();
+    }
+    internal void NextMonitor()
+    {
+        var all=Forms.Screen.AllScreens;
+        var current=Array.FindIndex(all,s=>s.DeviceName==_screen.DeviceName);
+        if(all.Length>1)SetScreen(all[(current+1+all.Length)%all.Length]);
+    }
+    internal void ToggleFollow()
+    {
+        Config.FollowActiveMonitor=!Config.FollowActiveMonitor;
+        if(!Config.FollowActiveMonitor)Config.MonitorDevice=_screen.DeviceName;
+        SaveAndRefresh();
+    }
+    // A press-and-hold on any icon outside the dock peeks the dock out a few pixels
+    // and pulses the accent indicator like a heartbeat.
+    private void InstallHoldWatch()
+    {
+        if(_mouseHook!=IntPtr.Zero)return;
+        _mouseProc=OnGlobalMouse;
+        _mouseHook=SetWindowsHookEx(14,_mouseProc,IntPtr.Zero,0);
+    }
+    private IntPtr OnGlobalMouse(int nCode,IntPtr wParam,IntPtr lParam)
+    {
+        if(nCode>=0)
+        {
+            var message=wParam.ToInt32();
+            if(message==0x0201)StartHoldWatch();
+            else if(message==0x0202)StopHoldWatch();
+        }
+        return CallNextHookEx(_mouseHook,nCode,wParam,lParam);
+    }
+    private void StartHoldWatch()
+    {
+        _holdStart=Environment.TickCount64;
+        if(_holdTimer==null)
+        {
+            _holdTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(60)};
+            _holdTimer.Tick+=(_,_)=>CheckHold();
+        }
+        _holdTimer.Start();
+    }
+    private void CheckHold()
+    {
+        var down=(Forms.Control.MouseButtons&Forms.MouseButtons.Left)!=0;
+        if(!down){StopHoldWatch();return;}
+        if(_pulsing||Environment.TickCount64-_holdStart<450)return;
+        if(System.Windows.Application.Current.Windows.Cast<Window>().Any(w=>w.IsActive&&!ReferenceEquals(w,this)))return;
+        BeginPulse();
+    }
+    private void StopHoldWatch()
+    {
+        _holdTimer?.Stop();
+        if(_pulsing)EndPulse();
+    }
+    private void BeginPulse()
+    {
+        _pulsing=true;_pulse=true;
+        var indicator=_outerIndicator;
+        if(indicator==null)return;
+        var ease=new QuadraticEase{EasingMode=EasingMode.EaseInOut};
+        var beat=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1100),RepeatBehavior=RepeatBehavior.Forever};
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(0),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(98,KeyTime.FromPercent(0.22),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(46,KeyTime.FromPercent(0.45),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(86,KeyTime.FromPercent(0.68),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(1),ease));
+        indicator.BeginAnimation(HeightProperty,beat);
+    }
+    private void EndPulse()
+    {
+        _pulsing=false;_pulse=false;
+        _outerIndicator?.BeginAnimation(HeightProperty,null);
+        Place();
+    }
+    protected override void OnSystemAccentChanged()
+    {
+        if(Config.Theme!="Windows")return;
+        Config.BorderColor=Ui.HexColor(Ui.WindowsAccent());
+        Ui.ApplyTheme(Config);
+        Rebuild();
+    }
+    internal void Expand(){_expanded=true;_lastTouch=Environment.TickCount64;RequestGlassCapture();Place();}
+    private void Touch(){_expanded=true;_lastTouch=Environment.TickCount64;}
+    private void Tick()
+    {
+        if(!IsLoaded)return;
+        var rect=_screen.Bounds;
+        var point=Forms.Cursor.Position;
+        var hwnd=new WindowInteropHelper(this).Handle;
+        Native.GetWindowRect(hwnd,out var window);
+        bool inside=point.X>=window.Left&&point.X<window.Right&&point.Y>=window.Top&&point.Y<window.Bottom;
+        bool near=Config.Edge=="Right"?point.X>=rect.Right-HandlePx-5&&point.X<=rect.Right:point.X>=rect.Left&&point.X<=rect.Left+HandlePx+5;
+        near &= point.Y>=window.Top && point.Y<=window.Bottom;
+        var now=Environment.TickCount64;
+        bool wasExpanded=_expanded;
+        if(inside||near){_expanded=true;_lastTouch=now;}
+        else if(!Config.AlwaysVisible&&!_holding&&now-_lastTouch>Config.HideDelayMs)_expanded=false;
+        else if(Config.AlwaysVisible)_expanded=true;
+        if(_pulse)_lastTouch=now;
+        if(!_expanded&&_group!=null)_group.Close();
+        if(_expanded&&!wasExpanded)RequestGlassCapture();
+        var target=_expanded?1.0:(_pulse?0.12:0.0);
+        if(Math.Abs(_linear-target)>.002)
+        {
+            // Time-based linear travel + smoothstep, so the first frame never jumps.
+            var duration=Math.Max(110,460-Config.AnimationSpeed*4);
+            _linear=Math.Clamp(_linear+Math.Sign(target-_linear)*(16.0/duration),0,1);
+            if(Math.Abs(_linear-target)<.01)_linear=target;
+            _progress=_linear*_linear*(3-2*_linear);
+            _timer.Interval=TimeSpan.FromMilliseconds(16);
+            Place();
+        }
+        else { _linear=target;_progress=_linear*_linear*(3-2*_linear);_timer.Interval=TimeSpan.FromMilliseconds(125); }
+        // Probe foreground monitor no more than once a second (no polling hooks).
+        if(Config.FollowActiveMonitor&&now-_lastScreenProbe>1000&&!_holding)
+        {
+            _lastScreenProbe=now;
+            var foreground=Native.GetForegroundWindow();
+            if(foreground!=IntPtr.Zero && foreground!=hwnd)
+            {
+                var s=Forms.Screen.FromHandle(foreground);
+                if(s.DeviceName!=_screen.DeviceName){_screen=s;Rebuild();}
+            }
+        }
+    }
+    private void Place()
+    {
+        if(!IsLoaded)return;
+        var h=new WindowInteropHelper(this).Handle;
+        if(h==IntPtr.Zero)return;
+        Native.GetWindowRect(h,out var window);
+        int pw=Math.Max(1,window.Right-window.Left),ph=Math.Max(1,window.Bottom-window.Top);
+        var bounds=_screen.Bounds;
+        var working=_screen.WorkingArea;
+        int collapsedX,expandedX;
+        if(Config.Edge=="Right")
+        {
+            collapsedX=bounds.Right-HandlePx;
+            expandedX=bounds.Right-pw+_padRightPx;
+        }
+        else
+        {
+            collapsedX=bounds.Left-pw+HandlePx;
+            expandedX=bounds.Left-_padLeftPx;
+        }
+        bool slide=Config.AnimationStyle is "Slide" or "Both";
+        bool fade=Config.AnimationStyle is "Fade" or "Both";
+        int x=slide?collapsedX+(int)Math.Round((expandedX-collapsedX)*_progress)
+                   :(_progress<=0.001?collapsedX:expandedX);
+        _outer.Opacity=fade?Math.Clamp(_progress,0,1):1.0;
+        int y=working.Top+Math.Max(0,(working.Height-ph)/2);
+        Native.Move(h,x,y);
+        SyncGlass();
+        UpdateIndicators();
+    }
+    private int GlassTintAlpha()=>Ui.TintAlpha(Config);
+    private void ApplyGlass()
+    {
+        if(_glassRaw==null){_outer.Background=Ui.Glass(Config);return;}
+        var tint=Ui.GlassTint(Config);
+        var image=GlassImage.Render(_glassRaw,Config.BlurStrength,tint,GlassTintAlpha());
+        if(image==null){_outer.Background=Ui.Glass(Config);return;}
+        _outer.Background=new ImageBrush(image){Stretch=Stretch.Fill};
+    }
+    private void RequestGlassCapture()
+    {
+        if(_glassRaw!=null||_glassPending)return;
+        _glassPending=true;
+        _root.Opacity=0;
+        var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(75)};
+        timer.Tick+=(_,_)=>
+        {
+            timer.Stop();
+            var dpi=VisualTreeHelper.GetDpi(this);
+            int pw=(int)Math.Round(Width*dpi.DpiScaleX),ph=(int)Math.Round(Height*dpi.DpiScaleY);
+            int left=Config.Edge=="Right"?_screen.Bounds.Right-pw+_padRightPx:_screen.Bounds.Left-_padLeftPx;
+            int top=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-ph)/2);
+            int insetLeft=(int)Math.Round(_outer.Margin.Left*dpi.DpiScaleX),insetTop=(int)Math.Round(_outer.Margin.Top*dpi.DpiScaleY);
+            int insetRight=(int)Math.Round(_outer.Margin.Right*dpi.DpiScaleX),insetBottom=(int)Math.Round(_outer.Margin.Bottom*dpi.DpiScaleY);
+            _glassRaw=GlassImage.Capture(left+insetLeft,top+insetTop,Math.Max(1,pw-insetLeft-insetRight),Math.Max(1,ph-insetTop-insetBottom));
+            _root.Opacity=1;
+            _glassPending=false;
+            ApplyGlass();
+        };
+        timer.Start();
+    }
+    private void UpdateIndicators()
+    {
+        if(_edgeHandle!=null)_edgeHandle.Opacity=Math.Clamp(1-_progress*3,0,1);
+        if(_outerIndicator!=null)_outerIndicator.Opacity=Math.Clamp((_progress-.7)*3.34,0,1);
+        _outer.Opacity=Math.Clamp(_linear*2.4,0,1);
+        var collapsed=_progress<0.02;
+        _outer.Visibility=collapsed?Visibility.Collapsed:Visibility.Visible;
+        _shadow.Visibility=collapsed||!_shadowVisible?Visibility.Collapsed:Visibility.Visible;
+        if(collapsed)_glassRaw=null;
+    }
+    internal void Exit()
+    {
+        IdleManager.ResumeAll();
+        _allowClose=true;_timer.Stop();_tray.Visible=false;_tray.Dispose();
+        _menu?.Close();_group?.Close();Close();System.Windows.Application.Current.Shutdown();
+    }
+}

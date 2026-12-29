@@ -1,0 +1,11 @@
+{
+  "version": "0.4.5",
+  "type": "unverified-source-integration-candidate",
+  "winui_calibration": {
+    "tint_color": "#17202C",
+    "tint_opacity": 0,
+    "luminosity_opacity": 0.54,
+    "overlay_opacity": 0.48
+  },
+  "verification": "static only; Windows build and runtime pending"
+}

@@ -1,0 +1,17 @@
+{
+  "app": "HamirDock",
+  "version": "0.3.2",
+  "source": "HamirWeb logo provided by user; not verified site stylesheet",
+  "primaryGold": "#F3B817",
+  "highlightGold": "#FFD867",
+  "charcoal": "#23262C",
+  "graphite": "#34383F",
+  "text": "#F5F5F5",
+  "glassBase": "#131B28",
+  "glassOverlay": "rgba(19,27,40,0.84)",
+  "outerRadiusPx": {
+    "min": 5,
+    "max": 10,
+    "default": 8
+  }
+}

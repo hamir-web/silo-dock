@@ -1,0 +1,3 @@
+<Window x:Class="HamirDock.GlassHost.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="HamirDock Glass Host">
+  <Grid Background="#7A0C121B" />
+</Window>

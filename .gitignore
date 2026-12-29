@@ -1,0 +1,18 @@
+# build output
+dist/
+release/
+src/bin/
+src/obj/
+glass-host/bin/
+glass-host/obj/
+*.user
+*.suo
+.vs/
+.idea/
+
+# local runtime data
+*.log
+node_modules/
+glass-host/DerivedData/
+glass-host/build/
+*.pdb
