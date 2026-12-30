@@ -1,5 +1,8 @@
 # Silo v1.0.0
 
+- Divider under the Silo logo now has 5px clearance above and below.
+- The divider above the + button now uses the accent colour (same as every other divider) and follows Divider thickness.
+
 - Screen section: monitors are a borderless horizontal table (name left, Select button right, section title above).
 - Applications list: two columns — icon + name on the left, three icon action buttons (icon, rename, remove) on the right.
 - Dock: 5px gap between sections; the Silo logo sits in its own fixed section with a divider.

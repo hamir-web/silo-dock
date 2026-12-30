@@ -206,7 +206,7 @@ internal sealed class DockWindow:GlassWindow
         _tiles.Clear();
         _tileLookup.Clear();
         _dockGrid.RowDefinitions.Clear();
-        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(59)});
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(52)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(76)});
 
@@ -224,7 +224,7 @@ internal sealed class DockWindow:GlassWindow
         logoRow.MouseEnter+=(_,_)=>{Touch();logo.Opacity=.82;};
         logoRow.MouseLeave+=(_,_)=>logo.Opacity=1;
         Grid.SetRow(logoRow,0);_dockGrid.Children.Add(logoRow);
-        var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Top};
+        var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,5,0,0)};
         var ordered=Config.Edge=="Right"?cols.AsEnumerable().Reverse().ToArray():cols.ToArray();
         int runId=0;
         foreach(var list in ordered)
@@ -261,7 +261,7 @@ internal sealed class DockWindow:GlassWindow
         if(Config.Edge=="Right")Dispatcher.BeginInvoke(new Action(clip.ScrollToRightEnd),DispatcherPriority.Loaded);
         var footer=new Grid{Margin=new Thickness(0,7,0,8)};
         footer.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(11,0,11,0),
-            Background=Ui.B(95,190,200,214),IsHitTestVisible=false});
+            Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false});
         var addGlyph=IconShapes.Plus(22,Ui.Brush(Ui.BorderColor(Config)));
         var add=new Border{Width=Math.Min(62,Config.DockWidth-20),Height=50,Background=System.Windows.Media.Brushes.Transparent,
             Cursor=Cursors.Hand,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
