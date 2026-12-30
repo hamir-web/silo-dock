@@ -1,5 +1,8 @@
 # Silo v1.0.0
 
+- About tab: Factory reset action (wipes items + settings after confirmation).
+- Settings: toggle and monitor buttons are now compact pills instead of full-width bars.
+
 - Auto update: About tab now shows the current version, an auto-update toggle, a Check for updates button and a one-click Update now flow (downloads the latest Setup from GitHub releases and starts it). New versions are detected automatically every 6 hours and announced with a prompt.
 
 - Reverted dock icons to native Windows / application icons; the line icon set is parked in docs/ROADMAP.md.

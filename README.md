@@ -50,6 +50,7 @@ custom Windows software. Full terms are in [LICENSE](LICENSE):
 
 **Settings**
 - Live preview panel inside the settings window
+- **Factory reset** in About: wipes every icon and setting after a confirmation
 - Tabs by priority: **Appearance**, **Behavior** (position, visibility, animation, screen, startup), **Applications**, **About**
 
 | Appearance | Behavior |

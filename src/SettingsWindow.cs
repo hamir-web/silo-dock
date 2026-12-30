@@ -537,10 +537,13 @@ internal sealed class SettingsWindow:DialogGlass
             var selected=Config.MonitorDevice==screen.DeviceName || string.IsNullOrEmpty(Config.MonitorDevice)&&screen.Primary;
             var row=Row("Monitor "+ix+(screen.Primary?" · Primary":""),
                 screen.DeviceName+" — "+screen.Bounds.Width+"×"+screen.Bounds.Height);
-            row.Children.Add(Ui.Button(selected?"✓  Selected":"Select monitor",()=>
+            var pick=Ui.Button(selected?"✓  Selected":"Select monitor",()=>
             {
                 Config.MonitorDevice=screen.DeviceName;Config.FollowActiveMonitor=false;Update();RenderTab();
-            },Config,12,selected));
+            },Config,12,selected);
+            pick.HorizontalAlignment=HorizontalAlignment.Left;
+            pick.MinWidth=170;
+            row.Children.Add(pick);
         }
         Toggle("Follow active monitor",()=>Config.FollowActiveMonitor,v=>Config.FollowActiveMonitor=v);
         _content.Children.Add(Ui.Text("Changing the monitor never relies on the current mouse position.",12,false,Ui.Brush(Ui.Muted)));
@@ -555,6 +558,22 @@ internal sealed class SettingsWindow:DialogGlass
         InfoLine("Framework",".NET 10 · WPF");
         LinkLine("Website","hamirweb.ir","https://hamirweb.ir");
         LinkLine("Instagram","@hamirweb","https://www.instagram.com/hamirweb");
+        SectionHeader("Factory reset","Wipe every icon and setting and start from scratch.");
+        var resetRow=Row("Reset to factory defaults","Removes all dock items and restores the default appearance");
+        var resetButton=Ui.Button("↺  Factory reset",()=>
+        {
+            var confirm=System.Windows.MessageBox.Show(this,"Reset Silo to factory defaults?\n\nAll dock items, groups and settings will be removed. This cannot be undone.","Silo",
+                MessageBoxButton.YesNo,MessageBoxImage.Warning);
+            if(confirm!=MessageBoxResult.Yes)return;
+            var defaults=new DockConfig();
+            Config.ApplyFrom(defaults);
+            Ui.ApplyTheme(Config);
+            ConfigStore.Save(Config);
+            Update();RebuildShell();
+        },Config,12);
+        resetButton.HorizontalAlignment=HorizontalAlignment.Left;
+        resetButton.MinWidth=170;
+        resetRow.Children.Add(resetButton);
         SectionHeader("Updates","Silo checks the release feed and tells you when a new version is out.");
         UpdatesRows();
         _content.Children.Add(new Border{Height=14});
@@ -565,7 +584,10 @@ internal sealed class SettingsWindow:DialogGlass
     private void UpdatesRows()
     {
         var row=Row("Auto update","Check for new versions automatically and notify me");
-        row.Children.Add(Ui.Button(Config.AutoUpdate?"✓ Enabled":"○ Disabled",()=>{Config.AutoUpdate=!Config.AutoUpdate;Update();RenderTab();},Config,12,Config.AutoUpdate));
+        var autoButton=Ui.Button(Config.AutoUpdate?"✓ Enabled":"○ Disabled",()=>{Config.AutoUpdate=!Config.AutoUpdate;Update();RenderTab();},Config,12,Config.AutoUpdate);
+        autoButton.HorizontalAlignment=HorizontalAlignment.Left;
+        autoButton.MinWidth=128;
+        row.Children.Add(autoButton);
         _updateStatus=Ui.Text("",12,false,Ui.Brush(Ui.Muted));
         _updateStatus.Margin=new Thickness(9,2,9,6);
         _updateStatus.TextWrapping=TextWrapping.Wrap;
@@ -681,7 +703,10 @@ internal sealed class SettingsWindow:DialogGlass
     private void Toggle(string title,Func<bool> get,Action<bool> set)
     {
         var row=Row(title,"Click to toggle");
-        row.Children.Add(Ui.Button(get()?"✓ Enabled":"○ Disabled",()=>{set(!get());Update();RenderTab();},Config,12,get()));
+        var button=Ui.Button(get()?"✓ Enabled":"○ Disabled",()=>{set(!get());Update();RenderTab();},Config,12,get());
+        button.HorizontalAlignment=HorizontalAlignment.Left;
+        button.MinWidth=128;
+        row.Children.Add(button);
     }
     private void Range(string title,int min,int max,Func<int> read,Action<int> write,string unit,int step=1)
     {
