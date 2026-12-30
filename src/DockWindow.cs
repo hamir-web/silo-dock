@@ -216,7 +216,7 @@ internal sealed class DockWindow:GlassWindow
         logoRow.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10,0,10,0),
             Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false});
         var logo=Ui.Logo(logoWidth,logoWidth);
-        logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Center;
+        logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Top;
         logo.IsHitTestVisible=false;
         logoRow.Children.Add(logo);
         // The product mark is a fixed shortcut into settings: it is never draggable or removable.
