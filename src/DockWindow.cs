@@ -316,7 +316,7 @@ internal sealed class DockWindow:GlassWindow
         bool mirror=Config.Edge!="Right";
         _winterDecor=BuildWinterDecor();
         _host.Children.Insert(0,_winterDecor);
-        _winterHat=BuildWinterHat(!mirror);
+        _winterHat=BuildWinterHat(mirror);
         _host.Children.Add(_winterHat);
     }
     private FrameworkElement BuildWinterHat(bool mirror)
@@ -324,7 +324,7 @@ internal sealed class DockWindow:GlassWindow
         var hat=BuildSantaHat(mirror);
         hat.HorizontalAlignment=HorizontalAlignment.Center;
         hat.VerticalAlignment=VerticalAlignment.Top;
-        hat.Margin=new Thickness(0,-22,0,0);
+        hat.Margin=new Thickness(0,-27,0,0);
         return hat;
     }
     private FrameworkElement BuildWinterDecor()
@@ -388,8 +388,7 @@ internal sealed class DockWindow:GlassWindow
         image.RenderTransformOrigin=new Point(0.5,0.5);
         var group=new TransformGroup();
         if(flip)group.Children.Add(new ScaleTransform(-1,1));
-        group.Children.Add(new ScaleTransform(1.03,1.03));
-        group.Children.Add(new RotateTransform(-5));
+        group.Children.Add(new ScaleTransform(1.05,1.05));
         image.RenderTransform=group;
         return image;
     }
