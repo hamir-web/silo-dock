@@ -49,6 +49,8 @@ internal sealed class DockWindow:GlassWindow
     private FrameworkElement? _winterDecor;
     private FrameworkElement? _winterHat;
     private bool _updatePromptOpen;
+    private SnowmanPeekWindow? _snowmanPeek;
+    private long _lastSnowmanPeek=Environment.TickCount64;
     private bool _dragMode;
     private DockItem? _dragItem;
     private DockItem? _dragTargetItem;
@@ -388,7 +390,7 @@ internal sealed class DockWindow:GlassWindow
         image.RenderTransformOrigin=new Point(0.5,0.5);
         var group=new TransformGroup();
         if(flip)group.Children.Add(new ScaleTransform(-1,1));
-        group.Children.Add(new ScaleTransform(1.05,1.05));
+        group.Children.Add(new ScaleTransform(1.066,1.066));
         group.Children.Add(new TranslateTransform(-2,0));
         group.Children.Add(new RotateTransform(-10));
         image.RenderTransform=group;
@@ -1068,6 +1070,15 @@ internal sealed class DockWindow:GlassWindow
         Rebuild();
     }
     internal void Expand(){_expanded=true;_lastTouch=Environment.TickCount64;RequestGlassCapture();Place();}
+    private void ShowSnowmanPeek()
+    {
+        try
+        {
+            _snowmanPeek??=new SnowmanPeekWindow();
+            _snowmanPeek.Peek(_screen.WorkingArea,Config.Edge=="Left");
+        }
+        catch{}
+    }
     private void Touch(){_expanded=true;_lastTouch=Environment.TickCount64;}
     private void Tick()
     {
@@ -1106,6 +1117,18 @@ internal sealed class DockWindow:GlassWindow
         if(_pulse)_lastTouch=now;
         if(!_expanded&&_group!=null)_group.Close();
         if(_expanded&&!wasExpanded)RequestGlassCapture();
+        // Winter easter egg: every 30s while the dock is collapsed the snowman's
+        // head peeks in from the edge, blinks and slides back behind it.
+        if(Config.Theme!="Winter"||_expanded||_progress>0.02)
+        {
+            _lastSnowmanPeek=now;
+            _snowmanPeek?.Cancel();
+        }
+        else if(now-_lastSnowmanPeek>=30000)
+        {
+            _lastSnowmanPeek=now;
+            ShowSnowmanPeek();
+        }
         var target=_expanded?1.0:(_pulse?0.12:0.0);
         if(Math.Abs(_linear-target)>.002)
         {
@@ -1232,6 +1255,7 @@ internal sealed class DockWindow:GlassWindow
     internal void Exit()
     {
         IdleManager.ResumeAll();
+        _snowmanPeek?.Cancel();_snowmanPeek?.Close();
         _allowClose=true;_timer.Stop();_tray.Visible=false;_tray.Dispose();
         _menu?.Close();_group?.Close();Close();System.Windows.Application.Current.Shutdown();
     }
