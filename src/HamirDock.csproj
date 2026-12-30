@@ -10,6 +10,9 @@
     <AssemblyName>Silo</AssemblyName>
     <RootNamespace>HamirDock</RootNamespace>
     <Version>1.0.0</Version>
+    <Product>Silo</Product>
+    <Company>HamirWeb</Company>
+    <AssemblyTitle>Silo</AssemblyTitle>
     <ApplicationIcon>Assets\silo.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <PublishSingleFile>true</PublishSingleFile>
@@ -22,5 +25,6 @@
   <ItemGroup>
     <Resource Include="Assets\silo.png" />
     <Resource Include="Assets\silo.ico" />
+    <Resource Include="Assets\winter-hat.png" />
   </ItemGroup>
 </Project>

@@ -24,6 +24,7 @@ internal sealed class DockWindow:GlassWindow
     private int _padLeftPx,_padRightPx;
     private System.Windows.Media.Imaging.BitmapSource? _glassRaw;
     private bool _glassPending;
+    private long _glassAt;
     private readonly List<(Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local)> _tiles=new();
     private readonly List<(DockItem Item,Border Tile)> _tileLookup=new();
     private readonly Forms.NotifyIcon _tray;
@@ -44,6 +45,9 @@ internal sealed class DockWindow:GlassWindow
     private bool _pulse;
     private long _lastUpdateProbe;
     private long _lastPositionCheck;
+    private readonly Grid _host;
+    private FrameworkElement? _winterDecor;
+    private FrameworkElement? _winterHat;
     private bool _updatePromptOpen;
     private bool _dragMode;
     private DockItem? _dragItem;
@@ -72,7 +76,9 @@ internal sealed class DockWindow:GlassWindow
         _outer=Ui.Panel(Config,8,true);
         _outer.CornerRadius=EdgeRadius();
         _outer.Margin=new Thickness(0);
-        _outer.Child=_dockGrid;
+        _host=new Grid();
+        _host.Children.Add(_dockGrid);
+        _outer.Child=_host;
         _root=new Grid();
         _root.Children.Add(_shadow);
         _root.Children.Add(_outer);
@@ -190,6 +196,7 @@ internal sealed class DockWindow:GlassWindow
         _outer.BorderThickness=new Thickness(Config.BorderThickness);
         var dpi=IsLoaded?VisualTreeHelper.GetDpi(this):new DpiScale(1,1);
         ShadowPadding(out int padLeft,out int padTop,out int padRight,out int padBottom);
+        if(Config.Theme=="Winter")padTop+=26;
         _outer.Margin=new Thickness(padLeft,padTop,padRight,padBottom);
         _padLeftPx=(int)Math.Round(padLeft*dpi.DpiScaleX);
         _padRightPx=(int)Math.Round(padRight*dpi.DpiScaleX);
@@ -223,7 +230,7 @@ internal sealed class DockWindow:GlassWindow
         var logoRow=new Grid{Margin=new Thickness(0,10,0,0),Height=42,VerticalAlignment=VerticalAlignment.Top,Background=System.Windows.Media.Brushes.Transparent,Cursor=Cursors.Hand};
         // The product mark is its own fixed section; the divider sits 5px below it and 5px above the items.
         var logoDivider=new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10,0,10,5),
-            Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false};
+            Background=Ui.Brush(Ui.Accent(Config)),IsHitTestVisible=false};
         Grid.SetRow(logoDivider,0);_dockGrid.Children.Add(logoDivider);
         var logo=Ui.Logo(logoWidth,logoWidth);
         logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Center;
@@ -271,7 +278,7 @@ internal sealed class DockWindow:GlassWindow
         if(Config.Edge=="Right")Dispatcher.BeginInvoke(new Action(clip.ScrollToRightEnd),DispatcherPriority.Loaded);
         var footer=new Grid{Margin=new Thickness(0,7,0,8)};
         footer.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(11,0,11,0),
-            Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false});
+            Background=Ui.Brush(Ui.Accent(Config)),IsHitTestVisible=false});
         var addGlyph=IconShapes.Plus(22,Ui.Brush(Ui.BorderColor(Config)));
         var add=new Border{Width=Math.Min(62,Config.DockWidth-20),Height=50,Background=System.Windows.Media.Brushes.Transparent,
             Cursor=Cursors.Hand,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,
@@ -298,7 +305,93 @@ internal sealed class DockWindow:GlassWindow
             VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
         Grid.SetRowSpan(_outerIndicator,3);_dockGrid.Children.Add(_outerIndicator);
         UpdateIndicators();
+        ApplyWinterDecor();
         Dispatcher.BeginInvoke(new Action(()=>{ClipWindow();Place();}),DispatcherPriority.Loaded);
+    }
+    private void ApplyWinterDecor()
+    {
+        if(_winterDecor!=null){_host.Children.Remove(_winterDecor);_winterDecor=null;}
+        if(_winterHat!=null){_host.Children.Remove(_winterHat);_winterHat=null;}
+        if(Config.Theme!="Winter")return;
+        bool mirror=Config.Edge!="Right";
+        _winterDecor=BuildWinterDecor();
+        _host.Children.Insert(0,_winterDecor);
+        _winterHat=BuildWinterHat(!mirror);
+        _host.Children.Add(_winterHat);
+    }
+    private FrameworkElement BuildWinterHat(bool mirror)
+    {
+        var hat=BuildSantaHat(mirror);
+        hat.HorizontalAlignment=HorizontalAlignment.Center;
+        hat.VerticalAlignment=VerticalAlignment.Top;
+        hat.Margin=new Thickness(0,-22,0,0);
+        return hat;
+    }
+    private FrameworkElement BuildWinterDecor()
+    {
+        var layer=new Grid{IsHitTestVisible=false};
+        // Snow flakes drifting down behind the icons.
+        var flakes=new Canvas{IsHitTestVisible=false,ClipToBounds=true};
+        var random=new Random(20261225);
+        for(int i=0;i<42;i++)
+        {
+            double size=1.4+random.NextDouble()*2.4;
+            double x=random.NextDouble()*Math.Max(60,Config.DockWidth-8);
+            double duration=9.0+random.NextDouble()*9.0;
+            double begin=random.NextDouble()*9.0;
+            double sway=3+random.NextDouble()*6;
+            var flake=new System.Windows.Shapes.Ellipse{Width=size,Height=size,Fill=Ui.B(215,255,255,255)};
+            Canvas.SetLeft(flake,x);
+            var group=new TransformGroup();
+            var moveX=new TranslateTransform();
+            var moveY=new TranslateTransform();
+            group.Children.Add(moveX);group.Children.Add(moveY);
+            flake.RenderTransform=group;
+            var fall=new System.Windows.Media.Animation.DoubleAnimation(-14,720,TimeSpan.FromSeconds(duration))
+            {
+                RepeatBehavior=System.Windows.Media.Animation.RepeatBehavior.Forever,BeginTime=TimeSpan.FromSeconds(begin)
+            };
+            System.Windows.Media.Animation.Timeline.SetDesiredFrameRate(fall,30);
+            moveY.BeginAnimation(TranslateTransform.YProperty,fall);
+            moveX.BeginAnimation(TranslateTransform.XProperty,new System.Windows.Media.Animation.DoubleAnimation(-sway,sway,TimeSpan.FromSeconds(1.3+random.NextDouble()))
+            {
+                AutoReverse=true,RepeatBehavior=System.Windows.Media.Animation.RepeatBehavior.Forever,BeginTime=TimeSpan.FromSeconds(begin)
+            });
+            flakes.Children.Add(flake);
+        }
+        layer.Children.Add(flakes);
+        // Snow resting on the bottom edge and around the + button.
+        var snow=new System.Windows.Shapes.Path
+        {
+            Data=Geometry.Parse("M0,28 L0,13 C9,5 17,18 27,12 C37,6 47,19 58,12 C69,5 79,17 90,11 C95,8 97,8 100,6 L100,28 Z"),
+            Fill=Ui.B(238,255,255,255),Stretch=Stretch.Fill,VerticalAlignment=VerticalAlignment.Bottom,Height=24
+        };
+        layer.Children.Add(snow);
+        var mound=new System.Windows.Shapes.Ellipse{Width=52,Height=16,Fill=Ui.B(240,255,255,255),
+            HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(0,0,0,6)};
+        layer.Children.Add(mound);
+        bool mirror=Config.Edge!="Right";
+        var snowman=WinterArt.Snowman(62);
+        snowman.HorizontalAlignment=mirror?HorizontalAlignment.Right:HorizontalAlignment.Left;
+        snowman.Margin=mirror?new Thickness(0,0,-6,2):new Thickness(-6,0,0,2);
+        layer.Children.Add(snowman);
+        return layer;
+    }
+    private static FrameworkElement BuildSantaHat(bool flip)
+    {
+        var bitmap=new System.Windows.Media.Imaging.BitmapImage();
+        bitmap.BeginInit();
+        bitmap.UriSource=new Uri("pack://application:,,,/Assets/winter-hat.png",UriKind.Absolute);
+        bitmap.EndInit();
+        bitmap.Freeze();
+        var image=new WpfImage{Source=bitmap,Width=52,Height=43,Stretch=Stretch.Uniform,IsHitTestVisible=false};
+        image.RenderTransformOrigin=new Point(0.5,0.5);
+        var group=new TransformGroup();
+        if(flip)group.Children.Add(new ScaleTransform(-1,1));
+        group.Children.Add(new ScaleTransform(1.03,1.03));
+        group.Children.Add(new RotateTransform(-5));
+        image.RenderTransform=group;
+        return image;
     }
     private static List<(DockItem? Header,List<DockItem> Items)> SplitRuns(List<DockItem> items)
     {
@@ -314,17 +407,20 @@ internal sealed class DockWindow:GlassWindow
     {
         var host=new Grid{Height=Math.Max(13,Ui.DividerThickness+8)};
         host.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(10,0,10,0),
-            Background=Ui.WithAlpha(120,Ui.AccentColor)});
+            Background=Ui.Brush(Ui.Accent(Config))});
         return host;
     }
     private FrameworkElement MakeSection(DockItem item)
     {
         var stack=new StackPanel{Height=SectionHeight,Margin=new Thickness(0,2,0,0),Tag=item};
-        var label=Ui.Text(item.Name,10,true,Ui.Brush(Ui.SoftGold));
-        label.Opacity=.9;label.HorizontalAlignment=HorizontalAlignment.Center;label.Margin=new Thickness(6,0,6,0);
+        var label=Ui.Text(item.Name,10,true,Ui.Brush(Ui.Accent(Config)));
+        label.HorizontalAlignment=HorizontalAlignment.Center;label.Margin=new Thickness(6,0,6,0);
+        label.MaxWidth=Math.Max(24,Config.DockWidth-14);
         label.TextTrimming=TextTrimming.CharacterEllipsis;
+        label.ToolTip=item.Name;
+        ToolTipService.SetInitialShowDelay(label,250);
         stack.Children.Add(label);
-        stack.Children.Add(new Border{Height=Ui.DividerThickness,Margin=new Thickness(10,3,10,0),Background=Ui.WithAlpha(120,Ui.AccentColor)});
+        stack.Children.Add(new Border{Height=Ui.DividerThickness,Margin=new Thickness(10,3,10,0),Background=Ui.Brush(Ui.Accent(Config))});
         AttachDragEvents(stack,item);
         return stack;
     }
@@ -992,6 +1088,11 @@ internal sealed class DockWindow:GlassWindow
             int expectedX=sliding?collapsedX+(int)Math.Round((expandedX-collapsedX)*_progress):(_progress<=0.001?collapsedX:expandedX);
             int expectedY=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-ph)/2);
             if(Math.Abs(window.Left-expectedX)>2||Math.Abs(window.Top-expectedY)>2)Place();
+            // Self-heal: a glass capture that never finished must not leave the
+            // whole window invisible, and the dock must stay above other windows.
+            if(_glassPending&&Environment.TickCount64-_glassAt>600){_glassPending=false;_root.Opacity=1;}
+            if(!_glassPending&&_root.Opacity<1)_root.Opacity=1;
+            Native.SetWindowPos(hwnd,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
         }
         bool inside=point.X>=window.Left&&point.X<window.Right&&point.Y>=window.Top&&point.Y<window.Bottom;
         bool near=Config.Edge=="Right"?point.X>=rect.Right-HandlePx-5&&point.X<=rect.Right:point.X>=rect.Left&&point.X<=rect.Left+HandlePx+5;
@@ -1070,6 +1171,8 @@ internal sealed class DockWindow:GlassWindow
             collapsedX=bounds.Left-pw+HandlePx;
             expandedX=bounds.Left-_padLeftPx;
         }
+        if(_winterDecor!=null)_winterDecor.Visibility=_progress>0.02?Visibility.Visible:Visibility.Collapsed;
+        if(_winterHat!=null)_winterHat.Visibility=_progress>0.02?Visibility.Visible:Visibility.Collapsed;
         bool slide=Config.AnimationStyle is "Slide" or "Both";
         bool fade=Config.AnimationStyle is "Fade" or "Both";
         int x=slide?collapsedX+(int)Math.Round((expandedX-collapsedX)*_progress)
@@ -1093,21 +1196,25 @@ internal sealed class DockWindow:GlassWindow
     {
         if(_glassRaw!=null||_glassPending)return;
         _glassPending=true;
+        _glassAt=Environment.TickCount64;
         _root.Opacity=0;
         var timer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(75)};
         timer.Tick+=(_,_)=>
         {
             timer.Stop();
-            var dpi=VisualTreeHelper.GetDpi(this);
-            int pw=(int)Math.Round(Width*dpi.DpiScaleX),ph=(int)Math.Round(Height*dpi.DpiScaleY);
-            int left=Config.Edge=="Right"?_screen.Bounds.Right-pw+_padRightPx:_screen.Bounds.Left-_padLeftPx;
-            int top=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-ph)/2);
-            int insetLeft=(int)Math.Round(_outer.Margin.Left*dpi.DpiScaleX),insetTop=(int)Math.Round(_outer.Margin.Top*dpi.DpiScaleY);
-            int insetRight=(int)Math.Round(_outer.Margin.Right*dpi.DpiScaleX),insetBottom=(int)Math.Round(_outer.Margin.Bottom*dpi.DpiScaleY);
-            _glassRaw=GlassImage.Capture(left+insetLeft,top+insetTop,Math.Max(1,pw-insetLeft-insetRight),Math.Max(1,ph-insetTop-insetBottom));
-            _root.Opacity=1;
-            _glassPending=false;
-            ApplyGlass();
+            try
+            {
+                var dpi=VisualTreeHelper.GetDpi(this);
+                int pw=(int)Math.Round(Width*dpi.DpiScaleX),ph=(int)Math.Round(Height*dpi.DpiScaleY);
+                int left=Config.Edge=="Right"?_screen.Bounds.Right-pw+_padRightPx:_screen.Bounds.Left-_padLeftPx;
+                int top=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-ph)/2);
+                int insetLeft=(int)Math.Round(_outer.Margin.Left*dpi.DpiScaleX),insetTop=(int)Math.Round(_outer.Margin.Top*dpi.DpiScaleY);
+                int insetRight=(int)Math.Round(_outer.Margin.Right*dpi.DpiScaleX),insetBottom=(int)Math.Round(_outer.Margin.Bottom*dpi.DpiScaleY);
+                _glassRaw=GlassImage.Capture(left+insetLeft,top+insetTop,Math.Max(1,pw-insetLeft-insetRight),Math.Max(1,ph-insetTop-insetBottom));
+                ApplyGlass();
+            }
+            catch{}
+            finally{_root.Opacity=1;_glassPending=false;}
         };
         timer.Start();
     }

@@ -23,7 +23,7 @@ internal static class Program
             e.Handled=true;
             if(reporting)return;
             reporting=true;
-            MessageBox.Show("HamirDock encountered an error. Details saved to errors.log.\n"+e.Exception.Message,
+            MessageBox.Show("Silo encountered an error. Details saved to errors.log.\n"+e.Exception.Message,
                 "Silo",MessageBoxButton.OK,MessageBoxImage.Error);
             reporting=false;
         };

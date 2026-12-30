@@ -250,7 +250,7 @@ internal sealed class NativeBackdropHost : IDisposable
         if (Environment.GetEnvironmentVariable("HAMIRDOCK_ACRYLIC_TRACE") != "1") return;
         try
         {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HamirWeb", "HamirDock");
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HamirWeb", "Silo");
             Directory.CreateDirectory(dir);
             File.AppendAllText(Path.Combine(dir, "acrylic-debug.log"), DateTime.Now.ToString("s") + " " + message + Environment.NewLine);
         }

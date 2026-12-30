@@ -60,7 +60,7 @@ internal sealed class PopupMenuWindow:DialogGlass
                 Background=Brushes.Transparent,Cursor=Cursors.Hand};
             var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(27)});
             grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-            var color=entry.Checked?Ui.SoftGold:entry.Danger?DangerColor:Ui.Muted;
+            var color=entry.Danger?DangerColor:Ui.Accent(cfg);
             var glyph=Ui.Text(entry.Checked?"\uE73E":entry.Glyph,13,false,Ui.Brush(color));
             glyph.FontFamily=new FontFamily("Segoe MDL2 Assets");grid.Children.Add(glyph);
             var label=Ui.Text(entry.Label,12.5,entry.Checked,Ui.Brush(entry.Danger?DangerColor:Ui.White));
@@ -156,8 +156,8 @@ internal sealed class DockMenuWindow:DialogGlass
         var version=new Border
         {
             Padding=new Thickness(8,3,8,3),Margin=new Thickness(8,8,4,8),
-            BorderBrush=Ui.B(171,247,189,38),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),
-            Background=Ui.WithAlpha(65,Ui.AccentColor),Child=Ui.Text("v1.0.0",10.5,true,Ui.Brush(Ui.SoftGold))
+            BorderBrush=Ui.Brush(Ui.Accent(Config)),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(10),
+            Background=Ui.WithAlpha(190,Ui.AccentColor),Child=Ui.Text("v1.0.0",10.5,true,Ui.Brush(Ui.White))
         };
         DockPanel.SetDock(version,Dock.Right);header.Children.Add(version);
         header.Children.Add(Ui.Text("Silo",18.5,true));
@@ -211,7 +211,7 @@ internal sealed class DockMenuWindow:DialogGlass
         var grid=new Grid();grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(35)});
         grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         grid.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(23)});
-        var glyph=Ui.Text(symbol,18,false,Ui.Brush(selected?Ui.SoftGold:Ui.Muted));
+        var glyph=Ui.Text(symbol,18,false,Ui.Brush(Ui.Accent(Config)));
         glyph.FontFamily=new FontFamily("Segoe MDL2 Assets");Grid.SetColumn(glyph,0);grid.Children.Add(glyph);
         var title=Ui.Text(label,13.2,selected,Ui.Brush(selected?Ui.White:Ui.White));
         Grid.SetColumn(title,1);grid.Children.Add(title);

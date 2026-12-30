@@ -10,6 +10,8 @@ public sealed class DockTheme
     public string Accent = "";
     public string Background = "#2E2E2E";
     public string Mode = "Dark";
+    public int? GlassOpacity;
+    public int? BlurStrength;
 }
 public sealed class DockItem
 {
@@ -48,7 +50,8 @@ public sealed class DockConfig
         new(){Name="Midnight",Accent="#7EC7FF",Background="#2E2E2E"},
         new(){Name="Emerald",Accent="#6EE7B7",Background="#2E2E2E"},
         new(){Name="Violet",Accent="#C084FC",Background="#2E2E2E"},
-        new(){Name="Sunset",Accent="#FF8A5B",Background="#2E2E2E"}
+        new(){Name="Sunset",Accent="#FF8A5B",Background="#2E2E2E"},
+        new(){Name="Winter",Accent="#E63946",Background="#1B2A38",GlassOpacity=55,BlurStrength=28}
     };
     public static DockTheme? Preset(string name)=>Presets.FirstOrDefault(p=>p.Name==name);
     // Ask / Always / Never — what to do with a desktop icon when its app joins the dock.
@@ -95,14 +98,24 @@ public sealed class DockConfig
 }
 internal static class ConfigStore
 {
-    internal static readonly string DirectoryPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"HamirWeb","HamirDock");
+    internal static readonly string DirectoryPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"HamirWeb","Silo");
     internal static readonly string ConfigPath=Path.Combine(DirectoryPath,"config.json");
+    private static readonly string LegacyDirectoryPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"HamirWeb","HamirDock");
     private static readonly JsonSerializerOptions Options=new() {WriteIndented=true};
     private static bool migratedBackground;
     internal static DockConfig Load()
     {
         migratedBackground=false;
         var cfg=new DockConfig();
+        if(!File.Exists(ConfigPath))
+        {
+            try
+            {
+                var legacy=Path.Combine(LegacyDirectoryPath,"config.json");
+                if(File.Exists(legacy)){Directory.CreateDirectory(DirectoryPath);File.Copy(legacy,ConfigPath);}
+            }
+            catch{}
+        }
         if (!File.Exists(ConfigPath)) return cfg;
         try
         {
@@ -181,7 +194,7 @@ internal static class Startup
     private const string Key=@"Software\Microsoft\Windows\CurrentVersion\Run";
     internal static bool Enabled()
     {
-        try{using var k=Registry.CurrentUser.OpenSubKey(Key);return k?.GetValue("Silo") is string||k?.GetValue("HamirDock") is string;}catch{return false;}
+        try{using var k=Registry.CurrentUser.OpenSubKey(Key);return k?.GetValue("Silo") is string;}catch{return false;}
     }
     internal static void Set(bool enabled)
     {

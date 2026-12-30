@@ -16,7 +16,7 @@
 - Added show/hide animation style (Slide, Fade, Slide + Fade) with the existing speed slider.
 - Settings tabs reordered by priority and merged: Appearance, Behavior (now includes screen + startup), Applications, About.
 
-# HamirDock v0.3.4
+# Silo v0.3.4
 
 - Root WPF panels no longer paint over native DWM Desktop Acrylic.
 - Removed full-window DropShadowEffect offscreen rendering.

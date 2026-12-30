@@ -226,6 +226,8 @@ internal sealed class SettingsWindow:DialogGlass
                 {
                     Config.Theme=preset.Name;Config.BorderColor=preset.Accent;
                     Config.BackgroundColor=preset.Background;Config.Mode=preset.Mode;
+                    if(preset.GlassOpacity.HasValue)Config.GlassOpacity=preset.GlassOpacity.Value;
+                    if(preset.BlurStrength.HasValue)Config.BlurStrength=preset.BlurStrength.Value;
                     Ui.ApplyTheme(Config);Update();RebuildShell();
                 }});
             entries.Add(new MenuEntry{Label="Windows",Checked=Config.Theme=="Windows",Action=()=>

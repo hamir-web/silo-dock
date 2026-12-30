@@ -126,7 +126,7 @@ internal static class Ui
         };
     }
     internal static TextBlock Text(string text,double size=13,bool bold=false,Brush? color=null)
-        =>new(){Text=text,FontSize=size,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
+        =>new(){Text=text,FontSize=size+2,FontFamily=new FontFamily("Roboto, Segoe UI"),FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
             Foreground=color??Brush(White),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
     internal static Button Button(string text,Action click,DockConfig cfg,double font=13,bool emph=false,string? icon=null)
     {
@@ -246,7 +246,7 @@ internal abstract class GlassWindow : Window
         AllowsTransparency = true;
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
-        FontFamily = new FontFamily("Segoe UI");
+        FontFamily = new FontFamily("Roboto, Segoe UI");
         UseLayoutRounding = true;
         SnapsToDevicePixels = true;
 

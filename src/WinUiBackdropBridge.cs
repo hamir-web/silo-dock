@@ -26,7 +26,7 @@ internal sealed class WinUiBackdropBridge : IDisposable
     private bool _disposed;
     private string _lastCommand = "";
     private readonly object _writeLock = new();
-    private static readonly string LogPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HamirWeb","HamirDock","winui-bridge.log");
+    private static readonly string LogPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"HamirWeb","Silo","winui-bridge.log");
 
     internal WinUiBackdropBridge(Window foreground, IntPtr foregroundHwnd)
     {
