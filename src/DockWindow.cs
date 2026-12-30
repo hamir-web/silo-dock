@@ -27,7 +27,6 @@ internal sealed class DockWindow:GlassWindow
     private long _glassAt;
     private readonly List<(Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local)> _tiles=new();
     private readonly List<(DockItem Item,Border Tile)> _tileLookup=new();
-    private readonly List<SnowCap> _snowCaps=new();
     private int _hoverIndex=-1;
     private int _hoverApplied=-1;
     private readonly Forms.NotifyIcon _tray;
@@ -258,7 +257,7 @@ internal sealed class DockWindow:GlassWindow
                 var titled=run.Header!=null&&!string.IsNullOrWhiteSpace(run.Header.Name);
                 // Titled sections underline their title; untitled ones get a boundary
                 // line, and the first/last section in a column stays open.
-                if(titled)stack.Children.Add(MakeSection(run.Header!,runId));
+                if(titled)stack.Children.Add(MakeSection(run.Header!));
                 else if(r>0)stack.Children.Add(MakeSeparator());
                 int local=0;
                 foreach(var item in run.Items)
@@ -414,7 +413,7 @@ internal sealed class DockWindow:GlassWindow
             Background=Ui.Brush(Ui.Accent(Config))});
         return host;
     }
-    private FrameworkElement MakeSection(DockItem item,int section)
+    private FrameworkElement MakeSection(DockItem item)
     {
         var stack=new StackPanel{Height=SectionHeight,Margin=new Thickness(0,2,0,0),Tag=item};
         var label=Ui.Text(item.Name,10,true,Ui.Brush(Ui.Accent(Config)));
@@ -425,7 +424,6 @@ internal sealed class DockWindow:GlassWindow
         ToolTipService.SetInitialShowDelay(label,250);
         stack.Children.Add(label);
         stack.Children.Add(new Border{Height=Ui.DividerThickness,Margin=new Thickness(10,3,10,0),Background=Ui.Brush(Ui.Accent(Config))});
-        stack.MouseEnter+=(_,_)=>{if(_progress>=.995)DropSnow(section);};
         AttachDragEvents(stack,item);
         return stack;
     }
@@ -502,22 +500,10 @@ internal sealed class DockWindow:GlassWindow
                 HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,2,3,0)};
             inner.Children.Add(lockBadge);
         }
-        SnowCap? snowCap=null;
-        if(Config.Theme=="Winter")
-        {
-            var cap=new Border{Width=Math.Round(size*.56),Height=Math.Max(4,Math.Round(size*.13)),
-                CornerRadius=new CornerRadius(4),Background=Ui.B(240,255,255,255),IsHitTestVisible=false,
-                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,
-                Margin=new Thickness(0,Math.Max(0,cellPadding-1),0,0)};
-            snowCap=new SnowCap{Cap=cap,Section=section};
-            cap.RenderTransform=snowCap.Shift;
-            _snowCaps.Add(snowCap);
-            inner.Children.Add(cap);
-        }
         frame.Child=inner;
         tile.Child=frame;
         _tileLookup.Add((item,tile));
-        tile.MouseEnter+=(_,_)=>{Touch();if(framed){frame.BorderBrush=Ui.Brush(Ui.Accent(Config));frame.Background=Ui.B(94,149,119,56);}if(snowCap!=null&&_progress>=.995)DropSnowCap(snowCap);};
+        tile.MouseEnter+=(_,_)=>{Touch();if(framed){frame.BorderBrush=Ui.Brush(Ui.Accent(Config));frame.Background=Ui.B(94,149,119,56);}};
         tile.MouseLeave+=(_,_)=>{if(framed){frame.BorderBrush=Ui.B(60,198,209,229);frame.Background=Ui.B(45,99,115,139);}};
         tile.MouseLeftButtonUp+=(_,e)=>
         {
@@ -538,40 +524,6 @@ internal sealed class DockWindow:GlassWindow
         }
         AttachDragEvents(tile,item);
         return tile;
-    }
-    // Snow resting on an icon while the dock has been closed; hovering melts it.
-    private sealed class SnowCap
-    {
-        internal Border Cap=null!;
-        internal readonly TranslateTransform Shift=new();
-        internal int Section;
-        internal bool Cleared;
-    }
-    private void DropSnow(int section)
-    {
-        foreach(var snow in _snowCaps)
-            if(snow.Section==section)DropSnowCap(snow);
-    }
-    private static void DropSnowCap(SnowCap snow)
-    {
-        if(snow.Cleared)return;
-        snow.Cleared=true;
-        var fall=new DoubleAnimation(0,30,TimeSpan.FromMilliseconds(420)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseIn}};
-        snow.Shift.BeginAnimation(TranslateTransform.YProperty,fall);
-        var fade=new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(420));
-        snow.Cap.BeginAnimation(UIElement.OpacityProperty,fade);
-    }
-    private void ResetSnow()
-    {
-        foreach(var snow in _snowCaps)
-        {
-            if(!snow.Cleared)continue;
-            snow.Cleared=false;
-            snow.Shift.BeginAnimation(TranslateTransform.YProperty,null);
-            snow.Shift.Y=0;
-            snow.Cap.BeginAnimation(UIElement.OpacityProperty,null);
-            snow.Cap.Opacity=1;
-        }
     }
     private const int ScaleDurationMs=240;
     // Thin accent-coloured halo that reads like a soft border under the icon.
@@ -1281,7 +1233,6 @@ internal sealed class DockWindow:GlassWindow
         _outer.Visibility=collapsed?Visibility.Collapsed:Visibility.Visible;
         _shadow.Visibility=collapsed||!_shadowVisible?Visibility.Collapsed:Visibility.Visible;
         if(collapsed)_glassRaw=null;
-        if(collapsed)ResetSnow();
     }
     internal void Exit()
     {
