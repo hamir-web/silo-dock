@@ -1,5 +1,9 @@
 # Silo v1.0.0
 
+- Screen section: monitors are a borderless horizontal table (name left, Select button right, section title above).
+- Applications list: two columns — icon + name on the left, three icon action buttons (icon, rename, remove) on the right.
+- Dock: 5px gap between sections; the Silo logo sits in its own fixed section with a divider.
+
 - About tab: Factory reset action (wipes items + settings after confirmation).
 - Settings: toggle and monitor buttons are now compact pills instead of full-width bars.
 

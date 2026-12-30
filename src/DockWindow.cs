@@ -212,6 +212,9 @@ internal sealed class DockWindow:GlassWindow
 
         var logoWidth=Math.Min(42,Config.DockWidth-12);
         var logoRow=new Grid{Margin=new Thickness(0,5,0,0),Background=System.Windows.Media.Brushes.Transparent,Cursor=Cursors.Hand};
+        // The product mark is its own fixed section: it never moves, and a divider keeps it apart from the items.
+        logoRow.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10,0,10,0),
+            Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false});
         var logo=Ui.Logo(logoWidth,logoWidth);
         logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Center;
         logo.IsHitTestVisible=false;
@@ -230,6 +233,7 @@ internal sealed class DockWindow:GlassWindow
             var runs=SplitRuns(list);
             for(int r=0;r<runs.Count;r++)
             {
+                if(r>0)stack.Children.Add(new Border{Height=5,IsHitTestVisible=false});
                 var run=runs[r];
                 var titled=run.Header!=null&&!string.IsNullOrWhiteSpace(run.Header.Name);
                 // Titled sections underline their title; untitled ones get a boundary

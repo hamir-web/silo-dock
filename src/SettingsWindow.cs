@@ -505,46 +505,84 @@ internal sealed class SettingsWindow:DialogGlass
         var list=new StackPanel{Margin=new Thickness(0,16,0,0)};
         foreach(var item in Config.Items.ToArray())
         {
-            var row=new DockPanel{Margin=new Thickness(0,3,0,3)};
-            row.Children.Add(Ui.Text((item.Locked?"🔒  ":"")+(item.Kind=="Group"?"▦  ":item.Kind=="Section"?"≡  ":"◈  ")+item.Name+
-                (item.Kind=="Group"?$" ({item.Children.Count})":""),13));
-            var remove=Ui.Button(item.Locked?"Locked":"Remove",()=>
+            var row=new Grid{Height=40};
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            var left=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            var artwork=Ui.CustomIcon(item);
+            if(artwork==null&&item.Kind=="App"&&item.Path.Length>0)artwork=Ui.PathIcon(item.Path);
+            if(item.Kind=="Group")left.Children.Add(IconShapes.Groups(18,Ui.Brush(Ui.SoftGold)));
+            else if(item.Kind=="Section")left.Children.Add(IconShapes.SelectAll(16,Ui.Brush(Ui.SoftGold)));
+            else if(artwork!=null)
+            {
+                var image=new WpfImage{Source=artwork,Width=22,Height=22,Stretch=Stretch.Uniform,Margin=new Thickness(0,0,2,0)};
+                RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+                left.Children.Add(image);
+            }
+            else left.Children.Add(IconShapes.Plus(14,Ui.Brush(Ui.SoftGold)));
+            if(item.Locked)
+            {
+                var lockGlyph=Ui.Text("\uE72E",12,false,Ui.Brush(Ui.Muted));
+                lockGlyph.FontFamily=new FontFamily("Segoe MDL2 Assets");
+                lockGlyph.Margin=new Thickness(4,0,0,0);
+                left.Children.Add(lockGlyph);
+            }
+            var nameText=Ui.Text(item.Name+(item.Kind=="Group"?$" ({item.Children.Count})":""),12.5);
+            nameText.Margin=new Thickness(7,0,0,0);
+            left.Children.Add(nameText);
+            Grid.SetColumn(left,0);row.Children.Add(left);
+            var actions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            actions.Children.Add(ItemActionButton("\uE91B",item.IconPath.Length>0?"Change icon":"Choose an icon",()=>PickIcon(item)));
+            actions.Children.Add(ItemActionButton("\uE70F","Rename",()=>
+            {
+                var name=PromptWindow.Ask(this,"Rename item",item.Name);
+                if(name!=null){item.Name=name;Update();RenderTab();}
+            }));
+            actions.Children.Add(ItemActionButton(item.Locked?"\uE72E":"\uE74D",item.Locked?"Locked":"Remove",()=>
             {
                 if(item.Locked){Ui.Message(this,"This icon is locked. Unlock it from the dock menu first.","Silo");return;}
                 Config.Items.Remove(item);Update();RenderTab();
                 DesktopLinks.OfferShortcuts(this,Config,item);
-            },Config,10);
-            DockPanel.SetDock(remove,Dock.Right);row.Children.Add(remove);
-            var rename=Ui.Button("Rename",()=>
-            {
-                var name=PromptWindow.Ask(this,"Rename item",item.Name);
-                if(name!=null){item.Name=name;Update();RenderTab();}
-            },Config,10);
-            DockPanel.SetDock(rename,Dock.Right);row.Children.Add(rename);
-            var iconButton=Ui.Button(item.IconPath.Length>0?"Icon ✓":"Icon…",()=>PickIcon(item),Config,10);
-            DockPanel.SetDock(iconButton,Dock.Right);row.Children.Add(iconButton);
+            }));
+            Grid.SetColumn(actions,1);row.Children.Add(actions);
             list.Children.Add(row);
             list.Children.Add(new Border{Height=1,Background=Ui.Hairline()});
         }
         _content.Children.Add(list);
     }
+    private Button ItemActionButton(string glyph,string tip,Action click)
+    {
+        var button=Ui.Button(glyph,click,Config,12,false);
+        button.FontFamily=new FontFamily("Segoe MDL2 Assets");
+        button.Width=30;button.Height=28;button.Padding=new Thickness(0);button.Margin=new Thickness(4,0,0,0);
+        button.MinWidth=0;button.ToolTip=tip;
+        return button;
+    }
     private void DisplaysTab()
     {
+        var table=new StackPanel{Margin=new Thickness(0,6,0,4)};
         var screens=Forms.Screen.AllScreens;
         for(int i=0;i<screens.Length;i++)
         {
             var screen=screens[i];int ix=i+1;
             var selected=Config.MonitorDevice==screen.DeviceName || string.IsNullOrEmpty(Config.MonitorDevice)&&screen.Primary;
-            var row=Row("Monitor "+ix+(screen.Primary?" · Primary":""),
-                screen.DeviceName+" — "+screen.Bounds.Width+"×"+screen.Bounds.Height);
-            var pick=Ui.Button(selected?"✓  Selected":"Select monitor",()=>
+            var row=new Grid{Height=38,Margin=new Thickness(0,1,0,1)};
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            var info=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
+            info.Children.Add(Ui.Text("Monitor "+ix+(screen.Primary?" · Primary":""),12.5,true));
+            info.Children.Add(Ui.Text("   "+screen.DeviceName+" · "+screen.Bounds.Width+"×"+screen.Bounds.Height,11,false,Ui.Brush(Ui.Muted)));
+            Grid.SetColumn(info,0);row.Children.Add(info);
+            var pick=Ui.Button(selected?"✓  Selected":"Select",()=>
             {
                 Config.MonitorDevice=screen.DeviceName;Config.FollowActiveMonitor=false;Update();RenderTab();
-            },Config,12,selected);
-            pick.HorizontalAlignment=HorizontalAlignment.Left;
-            pick.MinWidth=170;
-            row.Children.Add(pick);
+            },Config,11,selected);
+            pick.MinWidth=104;pick.Height=28;pick.Padding=new Thickness(10,3,10,3);pick.Margin=new Thickness(6,0,2,0);
+            pick.HorizontalAlignment=HorizontalAlignment.Right;pick.VerticalAlignment=VerticalAlignment.Center;
+            Grid.SetColumn(pick,1);row.Children.Add(pick);
+            table.Children.Add(row);
         }
+        _content.Children.Add(table);
         Toggle("Follow active monitor",()=>Config.FollowActiveMonitor,v=>Config.FollowActiveMonitor=v);
         _content.Children.Add(Ui.Text("Changing the monitor never relies on the current mouse position.",12,false,Ui.Brush(Ui.Muted)));
     }
