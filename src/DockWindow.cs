@@ -27,6 +27,9 @@ internal sealed class DockWindow:GlassWindow
     private long _glassAt;
     private readonly List<(Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local)> _tiles=new();
     private readonly List<(DockItem Item,Border Tile)> _tileLookup=new();
+    private readonly List<SnowCap> _snowCaps=new();
+    private int _hoverIndex=-1;
+    private int _hoverApplied=-1;
     private readonly Forms.NotifyIcon _tray;
     private Forms.Screen _screen;
     private bool _expanded;
@@ -49,8 +52,6 @@ internal sealed class DockWindow:GlassWindow
     private FrameworkElement? _winterDecor;
     private FrameworkElement? _winterHat;
     private bool _updatePromptOpen;
-    private SnowmanPeekWindow? _snowmanPeek;
-    private long _lastSnowmanPeek=Environment.TickCount64;
     private bool _dragMode;
     private DockItem? _dragItem;
     private DockItem? _dragTargetItem;
@@ -257,7 +258,7 @@ internal sealed class DockWindow:GlassWindow
                 var titled=run.Header!=null&&!string.IsNullOrWhiteSpace(run.Header.Name);
                 // Titled sections underline their title; untitled ones get a boundary
                 // line, and the first/last section in a column stays open.
-                if(titled)stack.Children.Add(MakeSection(run.Header!));
+                if(titled)stack.Children.Add(MakeSection(run.Header!,runId));
                 else if(r>0)stack.Children.Add(MakeSeparator());
                 int local=0;
                 foreach(var item in run.Items)
@@ -413,7 +414,7 @@ internal sealed class DockWindow:GlassWindow
             Background=Ui.Brush(Ui.Accent(Config))});
         return host;
     }
-    private FrameworkElement MakeSection(DockItem item)
+    private FrameworkElement MakeSection(DockItem item,int section)
     {
         var stack=new StackPanel{Height=SectionHeight,Margin=new Thickness(0,2,0,0),Tag=item};
         var label=Ui.Text(item.Name,10,true,Ui.Brush(Ui.Accent(Config)));
@@ -424,6 +425,7 @@ internal sealed class DockWindow:GlassWindow
         ToolTipService.SetInitialShowDelay(label,250);
         stack.Children.Add(label);
         stack.Children.Add(new Border{Height=Ui.DividerThickness,Margin=new Thickness(10,3,10,0),Background=Ui.Brush(Ui.Accent(Config))});
+        stack.MouseEnter+=(_,_)=>{if(_progress>=.995)DropSnow(section);};
         AttachDragEvents(stack,item);
         return stack;
     }
@@ -500,10 +502,22 @@ internal sealed class DockWindow:GlassWindow
                 HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,2,3,0)};
             inner.Children.Add(lockBadge);
         }
+        SnowCap? snowCap=null;
+        if(Config.Theme=="Winter")
+        {
+            var cap=new Border{Width=Math.Round(size*.56),Height=Math.Max(4,Math.Round(size*.13)),
+                CornerRadius=new CornerRadius(4),Background=Ui.B(240,255,255,255),IsHitTestVisible=false,
+                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Top,
+                Margin=new Thickness(0,Math.Max(0,cellPadding-1),0,0)};
+            snowCap=new SnowCap{Cap=cap,Section=section};
+            cap.RenderTransform=snowCap.Shift;
+            _snowCaps.Add(snowCap);
+            inner.Children.Add(cap);
+        }
         frame.Child=inner;
         tile.Child=frame;
         _tileLookup.Add((item,tile));
-        tile.MouseEnter+=(_,_)=>{Touch();if(framed){frame.BorderBrush=Ui.Brush(Ui.Accent(Config));frame.Background=Ui.B(94,149,119,56);}};
+        tile.MouseEnter+=(_,_)=>{Touch();if(framed){frame.BorderBrush=Ui.Brush(Ui.Accent(Config));frame.Background=Ui.B(94,149,119,56);}if(snowCap!=null&&_progress>=.995)DropSnowCap(snowCap);};
         tile.MouseLeave+=(_,_)=>{if(framed){frame.BorderBrush=Ui.B(60,198,209,229);frame.Background=Ui.B(45,99,115,139);}};
         tile.MouseLeftButtonUp+=(_,e)=>
         {
@@ -519,11 +533,45 @@ internal sealed class DockWindow:GlassWindow
             tile.RenderTransform=new TransformGroup{Children={scale,shift}};
             int index=_tiles.Count;
             _tiles.Add((tile,scale,shift,index,section,local));
-            tile.MouseEnter+=(_,_)=>{Touch();HoverTile(index);};
-            tile.MouseLeave+=(_,_)=>UnhoverTiles();
+            tile.MouseEnter+=(_,_)=>{Touch();_hoverIndex=index;if(_progress>=.995){_hoverApplied=index;HoverTile(index);}};
+            tile.MouseLeave+=(_,_)=>{if(_hoverIndex==index){_hoverIndex=-1;_hoverApplied=-1;}UnhoverTiles();};
         }
         AttachDragEvents(tile,item);
         return tile;
+    }
+    // Snow resting on an icon while the dock has been closed; hovering melts it.
+    private sealed class SnowCap
+    {
+        internal Border Cap=null!;
+        internal readonly TranslateTransform Shift=new();
+        internal int Section;
+        internal bool Cleared;
+    }
+    private void DropSnow(int section)
+    {
+        foreach(var snow in _snowCaps)
+            if(snow.Section==section)DropSnowCap(snow);
+    }
+    private static void DropSnowCap(SnowCap snow)
+    {
+        if(snow.Cleared)return;
+        snow.Cleared=true;
+        var fall=new DoubleAnimation(0,30,TimeSpan.FromMilliseconds(420)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseIn}};
+        snow.Shift.BeginAnimation(TranslateTransform.YProperty,fall);
+        var fade=new DoubleAnimation(1,0,TimeSpan.FromMilliseconds(420));
+        snow.Cap.BeginAnimation(UIElement.OpacityProperty,fade);
+    }
+    private void ResetSnow()
+    {
+        foreach(var snow in _snowCaps)
+        {
+            if(!snow.Cleared)continue;
+            snow.Cleared=false;
+            snow.Shift.BeginAnimation(TranslateTransform.YProperty,null);
+            snow.Shift.Y=0;
+            snow.Cap.BeginAnimation(UIElement.OpacityProperty,null);
+            snow.Cap.Opacity=1;
+        }
     }
     private const int ScaleDurationMs=240;
     // Thin accent-coloured halo that reads like a soft border under the icon.
@@ -531,6 +579,8 @@ internal sealed class DockWindow:GlassWindow
         =>new(){Color=Ui.BorderColor(Config),ShadowDepth=0,BlurRadius=5,Opacity=1};
     private void HoverTile(int index)
     {
+        // Hover motion only once the dock is fully open.
+        if(_progress<.995)return;
         var hovered=_tiles.FirstOrDefault(t=>t.Index==index);
         foreach(var entry in _tiles)
         {
@@ -1070,15 +1120,6 @@ internal sealed class DockWindow:GlassWindow
         Rebuild();
     }
     internal void Expand(){_expanded=true;_lastTouch=Environment.TickCount64;RequestGlassCapture();Place();}
-    private void ShowSnowmanPeek()
-    {
-        try
-        {
-            _snowmanPeek??=new SnowmanPeekWindow();
-            _snowmanPeek.Peek(_screen.WorkingArea,Config.Edge=="Left");
-        }
-        catch{}
-    }
     private void Touch(){_expanded=true;_lastTouch=Environment.TickCount64;}
     private void Tick()
     {
@@ -1117,18 +1158,7 @@ internal sealed class DockWindow:GlassWindow
         if(_pulse)_lastTouch=now;
         if(!_expanded&&_group!=null)_group.Close();
         if(_expanded&&!wasExpanded)RequestGlassCapture();
-        // Winter easter egg: every 30s while the dock is collapsed the snowman's
-        // head peeks in from the edge, blinks and slides back behind it.
-        if(Config.Theme!="Winter"||_expanded||_progress>0.02)
-        {
-            _lastSnowmanPeek=now;
-            _snowmanPeek?.Cancel();
-        }
-        else if(now-_lastSnowmanPeek>=30000)
-        {
-            _lastSnowmanPeek=now;
-            ShowSnowmanPeek();
-        }
+        if(_progress>=.995&&_hoverIndex>=0&&_hoverApplied!=_hoverIndex){_hoverApplied=_hoverIndex;HoverTile(_hoverIndex);}
         var target=_expanded?1.0:(_pulse?0.12:0.0);
         if(Math.Abs(_linear-target)>.002)
         {
@@ -1251,11 +1281,11 @@ internal sealed class DockWindow:GlassWindow
         _outer.Visibility=collapsed?Visibility.Collapsed:Visibility.Visible;
         _shadow.Visibility=collapsed||!_shadowVisible?Visibility.Collapsed:Visibility.Visible;
         if(collapsed)_glassRaw=null;
+        if(collapsed)ResetSnow();
     }
     internal void Exit()
     {
         IdleManager.ResumeAll();
-        _snowmanPeek?.Cancel();_snowmanPeek?.Close();
         _allowClose=true;_timer.Stop();_tray.Visible=false;_tray.Dispose();
         _menu?.Close();_group?.Close();Close();System.Windows.Application.Current.Shutdown();
     }
