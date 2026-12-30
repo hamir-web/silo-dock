@@ -408,9 +408,10 @@ internal sealed class SettingsWindow:DialogGlass
     }
     private void Behavior()
     {
-        var row=Row("Dock position","Choose which screen edge the dock attaches to.");
-        row.Children.Add(Ui.Button("◧  Left",()=>{Config.Edge="Left";Update();RenderTab();},Config,13,Config.Edge=="Left"));
-        row.Children.Add(Ui.Button("◨  Right",()=>{Config.Edge="Right";Update();RenderTab();},Config,13,Config.Edge=="Right"));
+        var position=new StackPanel{Orientation=Orientation.Horizontal};
+        position.Children.Add(Ui.Button("◧  Left",()=>{Config.Edge="Left";Update();RenderTab();},Config,13,Config.Edge=="Left"));
+        position.Children.Add(Ui.Button("◨  Right",()=>{Config.Edge="Right";Update();RenderTab();},Config,13,Config.Edge=="Right"));
+        RowSplit("Dock position","Choose which screen edge the dock attaches to.",position);
         Toggle("Always visible",()=>Config.AlwaysVisible,v=>Config.AlwaysVisible=v);
         Range("Hide delay",200,2500,()=>Config.HideDelayMs,v=>Config.HideDelayMs=v,"ms",50);
         AnimationStyleRow();
@@ -432,11 +433,9 @@ internal sealed class SettingsWindow:DialogGlass
     }
     private void AnimationStyleRow()
     {
-        var row=Row("Show / hide effect","How the dock slides or fades when it opens and closes");
         var labels=new (string Label,string Value)[]{("Slide","Slide"),("Fade","Fade"),("Slide + Fade","Both")};
         var current=labels.FirstOrDefault(x=>x.Value==Config.AnimationStyle).Label??"Slide";
         var button=Ui.Button(current+"  ⌄",()=>{},Config,12,false);
-        button.HorizontalAlignment=HorizontalAlignment.Left;
         button.Padding=new Thickness(14,5,14,5);
         button.Click+=(_,_)=>
         {
@@ -448,15 +447,13 @@ internal sealed class SettingsWindow:DialogGlass
                 }});
             OpenPopupMenu(entries);
         };
-        row.Children.Add(button);
+        RowSplit("Show / hide effect","How the dock slides or fades when it opens and closes",button);
     }
     private void DesktopIconsRow()
     {
-        var row=Row("Desktop icons","What happens to a desktop icon when its app joins the dock");
         var labels=new (string Label,string Value)[]{("Ask always","Ask"),("Add to all","Always"),("Never ask","Never")};
         var current=labels.FirstOrDefault(x=>x.Value==Config.DesktopRemove).Label??"Ask always";
         var choose=DropDown(current,()=>{});
-        choose.HorizontalAlignment=HorizontalAlignment.Left;
         choose.Click+=(_,_)=>
         {
             var entries=new List<MenuEntry>();
@@ -467,7 +464,7 @@ internal sealed class SettingsWindow:DialogGlass
                 }});
             OpenPopupMenu(entries);
         };
-        row.Children.Add(choose);
+        RowSplit("Desktop icons","What happens to a desktop icon when its app joins the dock",choose);
     }
     private void StartupTab()
     {
@@ -597,7 +594,6 @@ internal sealed class SettingsWindow:DialogGlass
         LinkLine("Website","hamirweb.ir","https://hamirweb.ir");
         LinkLine("Instagram","@hamirweb","https://www.instagram.com/hamirweb");
         SectionHeader("Factory reset","Wipe every icon and setting and start from scratch.");
-        var resetRow=Row("Reset to factory defaults","Removes all dock items and restores the default appearance");
         var resetButton=Ui.Button("↺  Factory reset",()=>
         {
             var confirm=System.Windows.MessageBox.Show(this,"Reset Silo to factory defaults?\n\nAll dock items, groups and settings will be removed. This cannot be undone.","Silo",
@@ -609,9 +605,8 @@ internal sealed class SettingsWindow:DialogGlass
             ConfigStore.Save(Config);
             Update();RebuildShell();
         },Config,12);
-        resetButton.HorizontalAlignment=HorizontalAlignment.Left;
         resetButton.MinWidth=170;
-        resetRow.Children.Add(resetButton);
+        RowSplit("Reset to factory defaults","Removes all dock items and restores the default appearance",resetButton);
         SectionHeader("Updates","Silo checks the release feed and tells you when a new version is out.");
         UpdatesRows();
         _content.Children.Add(new Border{Height=14});
@@ -621,11 +616,9 @@ internal sealed class SettingsWindow:DialogGlass
     private Button? _updateButton;
     private void UpdatesRows()
     {
-        var row=Row("Auto update","Check for new versions automatically and notify me");
         var autoButton=Ui.Button(Config.AutoUpdate?"✓ Enabled":"○ Disabled",()=>{Config.AutoUpdate=!Config.AutoUpdate;Update();RenderTab();},Config,12,Config.AutoUpdate);
-        autoButton.HorizontalAlignment=HorizontalAlignment.Left;
-        autoButton.MinWidth=128;
-        row.Children.Add(autoButton);
+        autoButton.MinWidth=116;
+        RowSplit("Auto update","Check for new versions automatically and notify me",autoButton);
         _updateStatus=Ui.Text("",12,false,Ui.Brush(Ui.Muted));
         _updateStatus.Margin=new Thickness(9,2,9,6);
         _updateStatus.TextWrapping=TextWrapping.Wrap;
@@ -729,6 +722,21 @@ internal sealed class SettingsWindow:DialogGlass
         }
         catch(Exception ex){Ui.Message(this,"Could not use that icon:\n"+ex.Message,"Silo");}
     }
+    private Grid RowSplit(string title,string description,FrameworkElement control)
+    {
+        var row=new Grid{Margin=new Thickness(9,8,7,8)};
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        var labels=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+        labels.Children.Add(Ui.Text(title,14.5,true));
+        labels.Children.Add(Ui.Text(description,11,false,Ui.Brush(Ui.Muted)));
+        Grid.SetColumn(labels,0);row.Children.Add(labels);
+        control.VerticalAlignment=VerticalAlignment.Center;
+        control.HorizontalAlignment=HorizontalAlignment.Right;
+        Grid.SetColumn(control,1);row.Children.Add(control);
+        _content.Children.Add(row);
+        return row;
+    }
     private StackPanel Row(string title,string description)
     {
         var row=new StackPanel{Margin=new Thickness(9,8,7,15)};
@@ -740,11 +748,9 @@ internal sealed class SettingsWindow:DialogGlass
     }
     private void Toggle(string title,Func<bool> get,Action<bool> set)
     {
-        var row=Row(title,"Click to toggle");
         var button=Ui.Button(get()?"✓ Enabled":"○ Disabled",()=>{set(!get());Update();RenderTab();},Config,12,get());
-        button.HorizontalAlignment=HorizontalAlignment.Left;
-        button.MinWidth=128;
-        row.Children.Add(button);
+        button.MinWidth=116;
+        RowSplit(title,"Click to toggle",button);
     }
     private void Range(string title,int min,int max,Func<int> read,Action<int> write,string unit,int step=1)
     {

@@ -206,15 +206,16 @@ internal sealed class DockWindow:GlassWindow
         _tiles.Clear();
         _tileLookup.Clear();
         _dockGrid.RowDefinitions.Clear();
-        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(54)});
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(68)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(76)});
 
         var logoWidth=Math.Min(42,Config.DockWidth-12);
-        var logoRow=new Grid{Margin=new Thickness(0,5,0,0),Background=System.Windows.Media.Brushes.Transparent,Cursor=Cursors.Hand};
-        // The product mark is its own fixed section: it never moves, and a divider keeps it apart from the items.
-        logoRow.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10,0,10,0),
-            Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false});
+        var logoRow=new Grid{Margin=new Thickness(0,10,0,0),Height=42,VerticalAlignment=VerticalAlignment.Top,Background=System.Windows.Media.Brushes.Transparent,Cursor=Cursors.Hand};
+        // The product mark is its own fixed section; the divider sits 5px below it and 5px above the items.
+        var logoDivider=new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10,0,10,5),
+            Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false};
+        Grid.SetRow(logoDivider,0);_dockGrid.Children.Add(logoDivider);
         var logo=Ui.Logo(logoWidth,logoWidth);
         logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Center;
         logo.IsHitTestVisible=false;
