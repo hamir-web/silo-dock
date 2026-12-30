@@ -324,7 +324,7 @@ internal sealed class DockWindow:GlassWindow
         var hat=BuildSantaHat(mirror);
         hat.HorizontalAlignment=HorizontalAlignment.Center;
         hat.VerticalAlignment=VerticalAlignment.Top;
-        hat.Margin=new Thickness(0,-27,0,0);
+        hat.Margin=mirror?new Thickness(4,-27,0,0):new Thickness(0,-27,4,0);
         return hat;
     }
     private FrameworkElement BuildWinterDecor()
@@ -389,6 +389,7 @@ internal sealed class DockWindow:GlassWindow
         var group=new TransformGroup();
         if(flip)group.Children.Add(new ScaleTransform(-1,1));
         group.Children.Add(new ScaleTransform(1.05,1.05));
+        group.Children.Add(new TranslateTransform(-2,0));
         image.RenderTransform=group;
         return image;
     }
