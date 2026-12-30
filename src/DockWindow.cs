@@ -206,7 +206,7 @@ internal sealed class DockWindow:GlassWindow
         _tiles.Clear();
         _tileLookup.Clear();
         _dockGrid.RowDefinitions.Clear();
-        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(54)});
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(59)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(76)});
 
