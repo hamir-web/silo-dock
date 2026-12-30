@@ -42,6 +42,8 @@ internal sealed class DockWindow:GlassWindow
     private long _lastDragEnd;
     private bool _idleNoticeShown;
     private bool _pulse;
+    private long _lastUpdateProbe;
+    private bool _updatePromptOpen;
     private bool _dragMode;
     private DockItem? _dragItem;
     private DockItem? _dragTargetItem;
@@ -987,6 +989,11 @@ internal sealed class DockWindow:GlassWindow
         }
         else { _linear=target;_progress=_linear*_linear*(3-2*_linear);_timer.Interval=TimeSpan.FromMilliseconds(125); }
         // Probe foreground monitor no more than once a second (no polling hooks).
+        if(Config.AutoUpdate)
+        {
+            if(_lastUpdateProbe==0)_lastUpdateProbe=now-6*60*60*1000+8000;
+            else if(now-_lastUpdateProbe>6*60*60*1000){_lastUpdateProbe=now;_=CheckUpdatesAsync();}
+        }
         if(Config.FollowActiveMonitor&&now-_lastScreenProbe>1000&&!_holding)
         {
             _lastScreenProbe=now;
@@ -997,6 +1004,23 @@ internal sealed class DockWindow:GlassWindow
                 if(s.DeviceName!=_screen.DeviceName){_screen=s;Rebuild();}
             }
         }
+    }
+    private async Task CheckUpdatesAsync()
+    {
+        var info=await Updates.CheckAsync();
+        if(info==null||!Updates.IsNewer(info)||_updatePromptOpen)return;
+        Dispatcher.BeginInvoke(new Action(()=>
+        {
+            if(_updatePromptOpen||!Config.AutoUpdate)return;
+            _updatePromptOpen=true;
+            try
+            {
+                var window=new UpdatePromptWindow(Config,info);
+                window.Closed+=(_,_)=>_updatePromptOpen=false;
+                window.Show();
+            }
+            catch{_updatePromptOpen=false;}
+        }));
     }
     private void Place()
     {

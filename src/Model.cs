@@ -71,6 +71,7 @@ public sealed class DockConfig
     public int HideDelayMs { get; set; } = 650;
     public int AnimationSpeed { get; set; } = 36;
     public string AnimationStyle { get; set; } = "Slide";
+    public bool AutoUpdate { get; set; } = true;
     public string MonitorDevice { get; set; } = "";
     public bool FollowActiveMonitor { get; set; }
     public List<DockItem> Items { get; set; } = new();
@@ -87,7 +88,7 @@ public sealed class DockConfig
         BackgroundColor=value.BackgroundColor; Mode=value.Mode; DesktopRemove=value.DesktopRemove; IconStyle=value.IconStyle; Swatches=value.Swatches.ToList();
         ShadowX=value.ShadowX; ShadowY=value.ShadowY; ShadowIntensity=value.ShadowIntensity;
         ShadowBlur=value.ShadowBlur; ShadowSpread=value.ShadowSpread;
-        HideDelayMs=value.HideDelayMs; AnimationSpeed=value.AnimationSpeed; AnimationStyle=value.AnimationStyle;
+        HideDelayMs=value.HideDelayMs; AnimationSpeed=value.AnimationSpeed; AnimationStyle=value.AnimationStyle; AutoUpdate=value.AutoUpdate;
         MonitorDevice=value.MonitorDevice; FollowActiveMonitor=value.FollowActiveMonitor;
         Items=value.Items.Select(x=>x).ToList(); Apps=null;
     }

@@ -550,13 +550,74 @@ internal sealed class SettingsWindow:DialogGlass
         _content.Children.Add(Ui.Text("Silo",18,true));
         _content.Children.Add(Ui.Text("Desktop access dock for Windows — groups, idle apps and live theming.",11.5,false,Ui.Brush(Ui.Muted)));
         _content.Children.Add(new Border{Height=16});
-        InfoLine("Application","Silo v1.0.0");
+        InfoLine("Application","Silo v"+Updates.CurrentVersion);
         InfoLine("Developer","HamirWeb");
         InfoLine("Framework",".NET 10 · WPF");
         LinkLine("Website","hamirweb.ir","https://hamirweb.ir");
         LinkLine("Instagram","@hamirweb","https://www.instagram.com/hamirweb");
+        SectionHeader("Updates","Silo checks the release feed and tells you when a new version is out.");
+        UpdatesRows();
         _content.Children.Add(new Border{Height=14});
         _content.Children.Add(Ui.Text("© 2026 HamirWeb — all rights reserved.",11,false,Ui.Brush(Ui.Muted)));
+    }
+    private TextBlock? _updateStatus;
+    private Button? _updateButton;
+    private void UpdatesRows()
+    {
+        var row=Row("Auto update","Check for new versions automatically and notify me");
+        row.Children.Add(Ui.Button(Config.AutoUpdate?"✓ Enabled":"○ Disabled",()=>{Config.AutoUpdate=!Config.AutoUpdate;Update();RenderTab();},Config,12,Config.AutoUpdate));
+        _updateStatus=Ui.Text("",12,false,Ui.Brush(Ui.Muted));
+        _updateStatus.Margin=new Thickness(9,2,9,6);
+        _updateStatus.TextWrapping=TextWrapping.Wrap;
+        _content.Children.Add(_updateStatus);
+        var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(6,2,0,10)};
+        buttons.Children.Add(Ui.Button("Check for updates",()=>{_=CheckUpdatesAsync();},Config,12,false));
+        _updateButton=Ui.Button("Update now",()=>{_=InstallUpdateAsync();},Config,12,true);
+        buttons.Children.Add(_updateButton);
+        _content.Children.Add(buttons);
+        RefreshUpdateControls();
+    }
+    private void RefreshUpdateControls()
+    {
+        var latest=Updates.Latest;
+        var newer=latest!=null&&Updates.IsNewer(latest);
+        if(_updateStatus!=null)
+            _updateStatus.Text=newer
+                ?$"New version {latest!.Version} is available — you have {Updates.CurrentVersion}."
+                :$"You are running Silo {Updates.CurrentVersion}.";
+        if(_updateButton!=null)_updateButton.Visibility=newer?Visibility.Visible:Visibility.Collapsed;
+    }
+    private async Task CheckUpdatesAsync()
+    {
+        if(_updateStatus!=null)_updateStatus.Text="Checking for updates…";
+        var info=await Updates.CheckAsync(true);
+        if(info==null&&Updates.LastCheckFailed)
+        {
+            if(_updateStatus!=null)_updateStatus.Text="Could not check for updates. Try again later.";
+            return;
+        }
+        RefreshUpdateControls();
+    }
+    private async Task InstallUpdateAsync()
+    {
+        var info=Updates.Latest;
+        if(info==null||!Updates.IsNewer(info))return;
+        if(string.IsNullOrWhiteSpace(info.AssetUrl))
+        {
+            if(_updateStatus!=null)_updateStatus.Text="No installer is attached to this release.";
+            return;
+        }
+        try
+        {
+            var progress=new Progress<double>(value=>{if(_updateButton!=null)_updateButton.Content=$"Downloading {value*100:0}%";});
+            var path=await Updates.DownloadAsync(info,progress);
+            if(_updateStatus!=null)_updateStatus.Text="Starting the installer…";
+            Updates.Install(path);
+        }
+        catch(Exception ex)
+        {
+            if(_updateStatus!=null)_updateStatus.Text="Update failed: "+ex.Message;
+        }
     }
     private void InfoLine(string label,string value)
     {

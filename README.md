@@ -44,6 +44,10 @@ custom Windows software. Full terms are in [LICENSE](LICENSE):
 **Idle**
 - Apps that were idle for a while are dimmed with an **Idle** badge and come back to life when they are used again
 
+**Auto update**
+- Checks the GitHub release feed automatically (every 6 hours) and shows a prompt when a newer version is out
+- About tab: auto-update toggle, **Check for updates** and one-click **Update now**
+
 **Settings**
 - Live preview panel inside the settings window
 - Tabs by priority: **Appearance**, **Behavior** (position, visibility, animation, screen, startup), **Applications**, **About**
