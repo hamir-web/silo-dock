@@ -390,7 +390,7 @@ internal sealed class DockWindow:GlassWindow
         if(flip)group.Children.Add(new ScaleTransform(-1,1));
         group.Children.Add(new ScaleTransform(1.05,1.05));
         group.Children.Add(new TranslateTransform(-2,0));
-        group.Children.Add(new RotateTransform(-5));
+        group.Children.Add(new RotateTransform(-10));
         image.RenderTransform=group;
         return image;
     }
