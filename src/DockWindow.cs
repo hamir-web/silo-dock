@@ -206,7 +206,7 @@ internal sealed class DockWindow:GlassWindow
         _tiles.Clear();
         _tileLookup.Clear();
         _dockGrid.RowDefinitions.Clear();
-        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(52)});
+        _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(54)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
         _dockGrid.RowDefinitions.Add(new RowDefinition{Height=new GridLength(76)});
 
@@ -216,7 +216,7 @@ internal sealed class DockWindow:GlassWindow
         logoRow.Children.Add(new Border{Height=Ui.DividerThickness,VerticalAlignment=VerticalAlignment.Bottom,Margin=new Thickness(10,0,10,0),
             Background=Ui.WithAlpha(120,Ui.AccentColor),IsHitTestVisible=false});
         var logo=Ui.Logo(logoWidth,logoWidth);
-        logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Top;
+        logo.HorizontalAlignment=HorizontalAlignment.Center;logo.VerticalAlignment=VerticalAlignment.Center;
         logo.IsHitTestVisible=false;
         logoRow.Children.Add(logo);
         // The product mark is a fixed shortcut into settings: it is never draggable or removable.
@@ -224,7 +224,7 @@ internal sealed class DockWindow:GlassWindow
         logoRow.MouseEnter+=(_,_)=>{Touch();logo.Opacity=.82;};
         logoRow.MouseLeave+=(_,_)=>logo.Opacity=1;
         Grid.SetRow(logoRow,0);_dockGrid.Children.Add(logoRow);
-        var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Stretch,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,5,0,0)};
+        var content=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Stretch ,VerticalAlignment=VerticalAlignment.Top};
         var ordered=Config.Edge=="Right"?cols.AsEnumerable().Reverse().ToArray():cols.ToArray();
         int runId=0;
         foreach(var list in ordered)
