@@ -66,10 +66,10 @@ internal sealed class SettingsWindow:DialogGlass
         var logo=Ui.Logo(58,42);logo.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(logo,0);top.Children.Add(logo);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
         Grid.SetColumn(buttons,2);top.Children.Add(buttons);
-        var minimize=Ui.Button("—",()=>WindowState=WindowState.Minimized,Config,13);
+        var minimize=Ui.Button("",()=>WindowState=WindowState.Minimized,Config,13,false,"minus");
         minimize.Width=36;minimize.Height=32;minimize.Padding=new Thickness(0);minimize.Margin=new Thickness(6,0,0,0);
         buttons.Children.Add(minimize);
-        var close=Ui.Button("✕",()=>Close(),Config,13);
+        var close=Ui.Button("",()=>Close(),Config,13,false,"close");
         close.Width=36;close.Height=32;close.Padding=new Thickness(0);close.Margin=new Thickness(6,0,0,0);
         buttons.Children.Add(close);
         var heading=new StackPanel{Margin=new Thickness(14,0,0,0),VerticalAlignment=VerticalAlignment.Center};
@@ -92,7 +92,7 @@ internal sealed class SettingsWindow:DialogGlass
         previewCard.Child=_preview;Grid.SetColumn(previewCard,1);middle.Children.Add(previewCard);
         var footer=new DockPanel{Margin=new Thickness(0,14,0,0)};
         Grid.SetRow(footer,3);layout.Children.Add(footer);
-        var reset=Ui.Button("↺  Reset appearance",()=>
+        var reset=Ui.Button("Reset appearance",()=>
         {
             var defaults=new DockConfig();
             Config.Theme=defaults.Theme;Config.GlassOpacity=defaults.GlassOpacity;
@@ -103,12 +103,12 @@ internal sealed class SettingsWindow:DialogGlass
             Config.ShadowX=defaults.ShadowX;Config.ShadowY=defaults.ShadowY;Config.ShadowIntensity=defaults.ShadowIntensity;
             Config.ShadowBlur=defaults.ShadowBlur;Config.ShadowSpread=defaults.ShadowSpread;
             Update();RenderTab();
-        },Config,12);
+        },Config,12,false,"backup-restore");
         DockPanel.SetDock(reset,Dock.Left);footer.Children.Add(reset);
         var right=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         DockPanel.SetDock(right,Dock.Right);footer.Children.Add(right);
         right.Children.Add(Ui.Button("Cancel",()=>{DialogResult=false;},Config));
-        right.Children.Add(Ui.Button("✓  Save changes",Save,Config,13,true));
+        right.Children.Add(Ui.Button("Save changes",Save,Config,13,true,"content-save"));
         RenderTab();
         RefreshGlass();
     }
@@ -186,9 +186,9 @@ internal sealed class SettingsWindow:DialogGlass
         _tabs.Children.Clear();
         foreach(var name in new[]{"Appearance","Behavior","Applications","About"})
         {
-            var title=name switch{"Appearance"=>"✎  "+name,"Behavior"=>"⚙  "+name,"Applications"=>"▦  "+name,_=>"ⓘ  "+name};
+            var tabIcon=name switch{"Appearance"=>"palette","Behavior"=>"cog","Applications"=>"view-grid",_=>"information"};
             var selected=name==_currentTab;
-            var btn=Ui.Button(title,()=>{_currentTab=name;RenderTab();},Config,12,selected);
+            var btn=Ui.Button(name,()=>{_currentTab=name;RenderTab();},Config,12,selected,tabIcon);
             btn.MinWidth=name is "Appearance" or "Behavior" or "Applications"?168:130;btn.Height=45;
             _tabs.Children.Add(btn);
         }
@@ -409,8 +409,8 @@ internal sealed class SettingsWindow:DialogGlass
     private void Behavior()
     {
         var position=new StackPanel{Orientation=Orientation.Horizontal};
-        position.Children.Add(Ui.Button("◧  Left",()=>{Config.Edge="Left";Update();RenderTab();},Config,13,Config.Edge=="Left"));
-        position.Children.Add(Ui.Button("◨  Right",()=>{Config.Edge="Right";Update();RenderTab();},Config,13,Config.Edge=="Right"));
+        position.Children.Add(Ui.Button("Left",()=>{Config.Edge="Left";Update();RenderTab();},Config,13,Config.Edge=="Left","dock-left"));
+        position.Children.Add(Ui.Button("Right",()=>{Config.Edge="Right";Update();RenderTab();},Config,13,Config.Edge=="Right","dock-right"));
         RowSplit("Dock position","Choose which screen edge the dock attaches to.",position);
         Toggle("Always visible",()=>Config.AlwaysVisible,v=>Config.AlwaysVisible=v);
         Range("Hide delay",200,2500,()=>Config.HideDelayMs,v=>Config.HideDelayMs=v,"ms",50);
@@ -477,7 +477,7 @@ internal sealed class SettingsWindow:DialogGlass
     private void ApplicationsTab()
     {
         var tools=new StackPanel{Orientation=Orientation.Horizontal};
-        tools.Children.Add(Ui.Button("+ Add apps",()=>
+        tools.Children.Add(Ui.Button("Add apps",()=>
         {
             var p=new PickerWindow(Config){Owner=this};
             if(p.ShowDialog()==true)
@@ -487,17 +487,17 @@ internal sealed class SettingsWindow:DialogGlass
                         Config.Items.Add(new DockItem{Kind="App",Name=app.Name,Path=app.Path});
                 Update();RenderTab();
             }
-        },Config,12,true));
-        tools.Children.Add(Ui.Button("+ Group",()=>
+        },Config,12,true,"plus"));
+        tools.Children.Add(Ui.Button("Group",()=>
         {
             var name=PromptWindow.Ask(this,"New group name","My tools");
             if(name!=null){Config.Items.Add(new DockItem{Kind="Group",Name=name});Update();RenderTab();}
-        },Config,12));
-        tools.Children.Add(Ui.Button("+ Section",()=>
+        },Config,12,false,"plus"));
+        tools.Children.Add(Ui.Button("Section",()=>
         {
             var name=PromptWindow.Ask(this,"Section title","Development");
             if(name!=null){Config.Items.Add(new DockItem{Kind="Section",Name=name});Update();RenderTab();}
-        },Config,12));
+        },Config,12,false,"plus"));
         _content.Children.Add(tools);
         var list=new StackPanel{Margin=new Thickness(0,16,0,0)};
         foreach(var item in Config.Items.ToArray())
@@ -529,13 +529,13 @@ internal sealed class SettingsWindow:DialogGlass
             left.Children.Add(nameText);
             Grid.SetColumn(left,0);row.Children.Add(left);
             var actions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
-            actions.Children.Add(ItemActionButton("\uE91B",item.IconPath.Length>0?"Change icon":"Choose an icon",()=>PickIcon(item)));
-            actions.Children.Add(ItemActionButton("\uE70F","Rename",()=>
+            actions.Children.Add(ItemActionButton("image",item.IconPath.Length>0?"Change icon":"Choose an icon",()=>PickIcon(item)));
+            actions.Children.Add(ItemActionButton("pencil","Rename",()=>
             {
                 var name=PromptWindow.Ask(this,"Rename item",item.Name);
                 if(name!=null){item.Name=name;Update();RenderTab();}
             }));
-            actions.Children.Add(ItemActionButton(item.Locked?"\uE72E":"\uE74D",item.Locked?"Locked":"Remove",()=>
+            actions.Children.Add(ItemActionButton(item.Locked?"lock":"delete",item.Locked?"Locked":"Remove",()=>
             {
                 if(item.Locked){Ui.Message(this,"This icon is locked. Unlock it from the dock menu first.","Silo");return;}
                 Config.Items.Remove(item);Update();RenderTab();
@@ -547,11 +547,10 @@ internal sealed class SettingsWindow:DialogGlass
         }
         _content.Children.Add(list);
     }
-    private Button ItemActionButton(string glyph,string tip,Action click)
+    private Button ItemActionButton(string icon,string tip,Action click)
     {
-        var button=Ui.Button(glyph,click,Config,12,false);
-        button.FontFamily=new FontFamily("Segoe MDL2 Assets");
-        button.Width=30;button.Height=28;button.Padding=new Thickness(0);button.Margin=new Thickness(4,0,0,0);
+        var button=Ui.Button("",click,Config,11,false,icon);
+        button.Width=32;button.Height=28;button.Padding=new Thickness(0);button.Margin=new Thickness(4,0,0,0);
         button.MinWidth=0;button.ToolTip=tip;
         return button;
     }
@@ -570,10 +569,10 @@ internal sealed class SettingsWindow:DialogGlass
             info.Children.Add(Ui.Text("Monitor "+ix+(screen.Primary?" · Primary":""),12.5,true));
             info.Children.Add(Ui.Text("   "+screen.DeviceName+" · "+screen.Bounds.Width+"×"+screen.Bounds.Height,11,false,Ui.Brush(Ui.Muted)));
             Grid.SetColumn(info,0);row.Children.Add(info);
-            var pick=Ui.Button(selected?"✓  Selected":"Select",()=>
+            var pick=Ui.Button(selected?"Selected":"Select",()=>
             {
                 Config.MonitorDevice=screen.DeviceName;Config.FollowActiveMonitor=false;Update();RenderTab();
-            },Config,11,selected);
+            },Config,11,selected,selected?"check":"monitor");
             pick.MinWidth=104;pick.Height=28;pick.Padding=new Thickness(10,3,10,3);pick.Margin=new Thickness(6,0,2,0);
             pick.HorizontalAlignment=HorizontalAlignment.Right;pick.VerticalAlignment=VerticalAlignment.Center;
             Grid.SetColumn(pick,1);row.Children.Add(pick);
@@ -594,7 +593,7 @@ internal sealed class SettingsWindow:DialogGlass
         LinkLine("Website","hamirweb.ir","https://hamirweb.ir");
         LinkLine("Instagram","@hamirweb","https://www.instagram.com/hamirweb");
         SectionHeader("Factory reset","Wipe every icon and setting and start from scratch.");
-        var resetButton=Ui.Button("↺  Factory reset",()=>
+        var resetButton=Ui.Button("Factory reset",()=>
         {
             var confirm=System.Windows.MessageBox.Show(this,"Reset Silo to factory defaults?\n\nAll dock items, groups and settings will be removed. This cannot be undone.","Silo",
                 MessageBoxButton.YesNo,MessageBoxImage.Warning);
@@ -604,8 +603,8 @@ internal sealed class SettingsWindow:DialogGlass
             Ui.ApplyTheme(Config);
             ConfigStore.Save(Config);
             Update();RebuildShell();
-        },Config,12);
-        resetButton.MinWidth=170;
+        },Config,12,false,"backup-restore");
+        resetButton.MinWidth=150;
         RowSplit("Reset to factory defaults","Removes all dock items and restores the default appearance",resetButton);
         SectionHeader("Updates","Silo checks the release feed and tells you when a new version is out.");
         UpdatesRows();
@@ -616,7 +615,7 @@ internal sealed class SettingsWindow:DialogGlass
     private Button? _updateButton;
     private void UpdatesRows()
     {
-        var autoButton=Ui.Button(Config.AutoUpdate?"✓ Enabled":"○ Disabled",()=>{Config.AutoUpdate=!Config.AutoUpdate;Update();RenderTab();},Config,12,Config.AutoUpdate);
+        var autoButton=Ui.Button(Config.AutoUpdate?"Enabled":"Disabled",()=>{Config.AutoUpdate=!Config.AutoUpdate;Update();RenderTab();},Config,12,Config.AutoUpdate,Config.AutoUpdate?"check":"close");
         autoButton.MinWidth=116;
         RowSplit("Auto update","Check for new versions automatically and notify me",autoButton);
         _updateStatus=Ui.Text("",12,false,Ui.Brush(Ui.Muted));
@@ -624,8 +623,8 @@ internal sealed class SettingsWindow:DialogGlass
         _updateStatus.TextWrapping=TextWrapping.Wrap;
         _content.Children.Add(_updateStatus);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,Margin=new Thickness(6,2,0,10)};
-        buttons.Children.Add(Ui.Button("Check for updates",()=>{_=CheckUpdatesAsync();},Config,12,false));
-        _updateButton=Ui.Button("Update now",()=>{_=InstallUpdateAsync();},Config,12,true);
+        buttons.Children.Add(Ui.Button("Check for updates",()=>{_=CheckUpdatesAsync();},Config,12,false,"refresh"));
+        _updateButton=Ui.Button("Update now",()=>{_=InstallUpdateAsync();},Config,12,true,"download");
         buttons.Children.Add(_updateButton);
         _content.Children.Add(buttons);
         RefreshUpdateControls();
@@ -748,7 +747,7 @@ internal sealed class SettingsWindow:DialogGlass
     }
     private void Toggle(string title,Func<bool> get,Action<bool> set)
     {
-        var button=Ui.Button(get()?"✓ Enabled":"○ Disabled",()=>{set(!get());Update();RenderTab();},Config,12,get());
+        var button=Ui.Button(get()?"Enabled":"Disabled",()=>{set(!get());Update();RenderTab();},Config,12,get(),get()?"check":"close");
         button.MinWidth=116;
         RowSplit(title,"Click to toggle",button);
     }

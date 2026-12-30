@@ -128,13 +128,26 @@ internal static class Ui
     internal static TextBlock Text(string text,double size=13,bool bold=false,Brush? color=null)
         =>new(){Text=text,FontSize=size,FontWeight=bold?FontWeights.SemiBold:FontWeights.Normal,
             Foreground=color??Brush(White),VerticalAlignment=VerticalAlignment.Center,TextTrimming=TextTrimming.CharacterEllipsis};
-    internal static Button Button(string text,Action click,DockConfig cfg,double font=13,bool emph=false)
+    internal static Button Button(string text,Action click,DockConfig cfg,double font=13,bool emph=false,string? icon=null)
     {
-        var b=new Button{Content=text,Cursor=Cursors.Hand,FontSize=font,FontFamily=new FontFamily("Segoe UI"),
-            FontWeight=emph?FontWeights.SemiBold:FontWeights.Normal,Foreground=emph?Brush(SoftGold):Brush(White),
+        var family=new FontFamily("Roboto, Segoe UI");
+        var weight=emph?FontWeights.SemiBold:FontWeights.Normal;
+        var colour=emph?Brush(SoftGold):Brush(White);
+        var b=new Button{Content=text,Cursor=Cursors.Hand,FontSize=font,FontFamily=family,
+            FontWeight=weight,Foreground=colour,
             Background=WithAlpha(emph?(byte)(IsLightMode?120:96):(byte)(IsLightMode?54:42),AccentColor),
             BorderBrush=WithAlpha(emph?(byte)235:(byte)110,AccentColor),BorderThickness=new Thickness(1),
-            Padding=new Thickness(14,9,14,9),Margin=new Thickness(3),HorizontalContentAlignment=HorizontalAlignment.Center};
+            Padding=new Thickness(12,6,12,6),Margin=new Thickness(3),HorizontalContentAlignment=HorizontalAlignment.Center};
+        var label=new TextBlock{Text=text,FontFamily=family,FontSize=font+1.5,FontWeight=weight,Foreground=colour,VerticalAlignment=VerticalAlignment.Center};
+        if(icon!=null)
+        {
+            var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            var glyph=SvgIcons.Make(icon,font+3.5,colour);
+            if(glyph!=null){glyph.Margin=new Thickness(0,0,6,0);row.Children.Add(glyph);}
+            row.Children.Add(label);
+            b.Content=row;
+        }
+        else b.Content=label;
         var template=new ControlTemplate(typeof(Button));
         var border=new FrameworkElementFactory(typeof(Border));
         border.Name="bg";
