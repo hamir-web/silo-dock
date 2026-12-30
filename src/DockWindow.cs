@@ -43,6 +43,7 @@ internal sealed class DockWindow:GlassWindow
     private bool _idleNoticeShown;
     private bool _pulse;
     private long _lastUpdateProbe;
+    private long _lastPositionCheck;
     private bool _updatePromptOpen;
     private bool _dragMode;
     private DockItem? _dragItem;
@@ -80,6 +81,8 @@ internal sealed class DockWindow:GlassWindow
         _root.PreviewMouseMove+=OnDockDragMove;
         _root.PreviewMouseLeftButtonUp+=OnDockDragEnd;
         _outer.MouseRightButtonUp+=(_,e)=>{e.Handled=true;OpenMenu();};
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=(_,_)=>Dispatcher.BeginInvoke(new Action(RefreshScreen));
+        Microsoft.Win32.SystemEvents.PowerModeChanged+=(_,e)=>{if(e.Mode==Microsoft.Win32.PowerModes.Resume)Dispatcher.BeginInvoke(new Action(RefreshScreen));};
         AllowDrop=true;
         DragOver+=OnRootDragOver;
         Drop+=OnRootDrop;
@@ -143,6 +146,12 @@ internal sealed class DockWindow:GlassWindow
         right=Math.Max(0,extent+Config.ShadowX);
         top=Math.Max(0,extent-Config.ShadowY);
         bottom=Math.Max(0,extent+Config.ShadowY);
+    }
+    private void RefreshScreen()
+    {
+        _screen=ResolveScreen();
+        Rebuild();
+        Place();
     }
     private Forms.Screen ResolveScreen()
     {
@@ -970,6 +979,20 @@ internal sealed class DockWindow:GlassWindow
         var point=Forms.Cursor.Position;
         var hwnd=new WindowInteropHelper(this).Handle;
         Native.GetWindowRect(hwnd,out var window);
+        // Self-heal: if the shell (display change, DPI change, sleep) moved the window,
+        // snap it back so the dock can never end up off screen or stuck behind.
+        if(Environment.TickCount64-_lastPositionCheck>1000)
+        {
+            _lastPositionCheck=Environment.TickCount64;
+            int pw=Math.Max(1,window.Right-window.Left),ph=Math.Max(1,window.Bottom-window.Top);
+            int collapsedX,expandedX;
+            if(Config.Edge=="Right"){collapsedX=_screen.Bounds.Right-HandlePx;expandedX=_screen.Bounds.Right-pw+_padRightPx;}
+            else{collapsedX=_screen.Bounds.Left-pw+HandlePx;expandedX=_screen.Bounds.Left-_padLeftPx;}
+            bool sliding=Config.AnimationStyle is "Slide" or "Both";
+            int expectedX=sliding?collapsedX+(int)Math.Round((expandedX-collapsedX)*_progress):(_progress<=0.001?collapsedX:expandedX);
+            int expectedY=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-ph)/2);
+            if(Math.Abs(window.Left-expectedX)>2||Math.Abs(window.Top-expectedY)>2)Place();
+        }
         bool inside=point.X>=window.Left&&point.X<window.Right&&point.Y>=window.Top&&point.Y<window.Bottom;
         bool near=Config.Edge=="Right"?point.X>=rect.Right-HandlePx-5&&point.X<=rect.Right:point.X>=rect.Left&&point.X<=rect.Left+HandlePx+5;
         near &= point.Y>=window.Top && point.Y<=window.Bottom;
