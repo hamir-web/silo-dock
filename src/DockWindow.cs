@@ -622,8 +622,8 @@ internal sealed class DockWindow:GlassWindow
             tile.RenderTransform=new TransformGroup{Children={scale,shift}};
             int index=_tiles.Count;
             _tiles.Add((tile,scale,shift,index,section,local));
-            tile.MouseEnter+=(_,_)=>{Touch();_hoverIndex=index;if(_progress>=.995){_hoverApplied=index;HoverTile(index);}};
-            tile.MouseLeave+=(_,_)=>{if(_hoverIndex==index){_hoverIndex=-1;_hoverApplied=-1;}UnhoverTiles();};
+            tile.MouseEnter+=(_,_)=>{Touch();if(_dragMode)return;_hoverIndex=index;if(_progress>=.995){_hoverApplied=index;HoverTile(index);}};
+            tile.MouseLeave+=(_,_)=>{if(_dragMode)return;if(_hoverIndex==index){_hoverIndex=-1;_hoverApplied=-1;}UnhoverTiles();};
         }
         AttachDragEvents(tile,item);
         return tile;
@@ -1407,7 +1407,7 @@ internal sealed class DockWindow:GlassWindow
         if(_dragMode&&Keyboard.IsKeyDown(Key.Escape))CancelDockDrag();
         if(_dragMode&&_groupHoldTarget!=null&&_groupHoldStart>0&&now-_groupHoldStart>=1000){var held=_groupHoldTarget;_groupHoldStart=0;CompleteHold(held);}
         if(_expanded&&!wasExpanded)RequestGlassCapture();
-        if(_progress>=.995&&_hoverIndex>=0&&_hoverApplied!=_hoverIndex){_hoverApplied=_hoverIndex;HoverTile(_hoverIndex);}
+        if(!_dragMode&&_progress>=.995&&_hoverIndex>=0&&_hoverApplied!=_hoverIndex){_hoverApplied=_hoverIndex;HoverTile(_hoverIndex);}
         var target=_expanded?1.0:0.0;
         if(Math.Abs(_linear-target)>.002)
         {
