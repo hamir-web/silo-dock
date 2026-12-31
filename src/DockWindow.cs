@@ -686,7 +686,10 @@ internal sealed class DockWindow:GlassWindow
         var dpi=VisualTreeHelper.GetDpi(border);
         var snapshot=new RenderTargetBitmap(Math.Max(1,(int)Math.Ceiling(border.ActualWidth*dpi.DpiScaleX)),Math.Max(1,(int)Math.Ceiling(border.ActualHeight*dpi.DpiScaleY)),
             dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
-        snapshot.Render(border);
+        var canvas=new DrawingVisual();
+        using(var dc=canvas.RenderOpen())
+            dc.DrawRectangle(new VisualBrush(border){Stretch=Stretch.Fill},null,new Rect(0,0,border.ActualWidth,border.ActualHeight));
+        snapshot.Render(canvas);
         _dragGhost=new Border{Width=border.ActualWidth,Height=border.ActualHeight,CornerRadius=new CornerRadius(10),
             Background=new ImageBrush(snapshot),Opacity=.9,IsHitTestVisible=false,
             HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
@@ -890,6 +893,7 @@ internal sealed class DockWindow:GlassWindow
                 e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
             e.Handled=true;
             if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)){InviteDrop();ExternalDragOver(e);}
+            else if(e.Data.GetDataPresent("HamirDock.Internal"))InternalDragOver(e);
             Touch();
         };
         tile.Drop+=(_,e)=>{e.Handled=true;TileDrop(item,e,tile);};
@@ -989,15 +993,27 @@ internal sealed class DockWindow:GlassWindow
     private void ExternalDragOver(DragEventArgs e)
     {
         if(e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files||files.Length==0)return;
-        var point=e.GetPosition(_root);
+        ShowDragGhost(Ui.PathIcon(files[0]),e.GetPosition(_root));
+    }
+    // An icon dragged out of a group window gets the same ghost + gap feedback as a file drag.
+    private void InternalDragOver(DragEventArgs e)
+    {
+        if(e.Data.GetData("HamirDock.Internal") is not string id)return;
+        var item=Locate(id,out _);
+        if(item==null)return;
+        ShowDragGhost(Ui.CustomIcon(item)??Ui.PathIcon(item.Path),e.GetPosition(_root));
+    }
+    private void ShowDragGhost(ImageSource? icon,Point point)
+    {
         if(_extGhost==null)
         {
-            var image=new WpfImage{Source=Ui.PathIcon(files[0]),Width=42,Height=42,Stretch=Stretch.Uniform,IsHitTestVisible=false};
+            var image=new WpfImage{Source=icon,Width=42,Height=42,Stretch=Stretch.Uniform,IsHitTestVisible=false};
             _extGhost=new Border{Width=48,Height=48,CornerRadius=new CornerRadius(10),Background=Ui.B(60,0,0,0),
                 Child=image,IsHitTestVisible=false,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
                 RenderTransform=new TranslateTransform()};
             _root.Children.Add(_extGhost);
         }
+        else if(_extGhost.Child is WpfImage picture&&icon!=null)picture.Source=icon;
         if(_extGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_extGhost.Width/2;tr.Y=point.Y-_extGhost.Height/2;}
         PreviewExternalGap(point);
     }
@@ -1031,6 +1047,7 @@ internal sealed class DockWindow:GlassWindow
             e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:DragDropEffects.None;
         e.Handled=true;
         if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)){InviteDrop();ExternalDragOver(e);}
+        else if(e.Data.GetDataPresent("HamirDock.Internal"))InternalDragOver(e);
         Touch();
     }
     private void OnRootDrop(object sender,DragEventArgs e)
@@ -1041,7 +1058,7 @@ internal sealed class DockWindow:GlassWindow
         else if(e.Data.GetDataPresent("HamirDock.Internal") && e.Data.GetData("HamirDock.Internal") is string id)
         {
             var source=Locate(id,out var parent);
-            if(source!=null && parent!=null){parent.Remove(source);Config.Items.Add(source);SaveAndRefresh();}
+            if(source!=null && parent!=null){parent.Remove(source);Config.Items.Add(source);ClearExternalDrag();SaveAndRefresh();}
         }
         e.Handled=true;
     }
@@ -1058,27 +1075,21 @@ internal sealed class DockWindow:GlassWindow
         var source=Locate(id,out var parent);
         if(source==null||parent==null||source==target)return;
         var p=e.GetPosition(visual);
-        bool center=target.Kind=="Group" || (p.Y>visual.ActualHeight*.27&&p.Y<visual.ActualHeight*.73);
         if(target.Kind=="Group"&&source.Kind=="App")
         {
-            parent.Remove(source);target.Children.Add(source);CleanupGroups();SaveAndRefresh();return;
+            parent.Remove(source);target.Children.Add(source);ClearExternalDrag();CleanupGroups();SaveAndRefresh();return;
         }
-        if(center && target.Kind=="App" && source.Kind=="App")
-        {
-            var name=PromptWindow.Ask(this,"Name your new group","New group");
-            if(name==null)return;
-            parent.Remove(source);
-            int targetIndex=Config.Items.IndexOf(target);
-            if(targetIndex<0)return;
-            Config.Items.RemoveAt(targetIndex);
-            Config.Items.Insert(targetIndex,new DockItem{Kind="Group",Name=name,Children=new(){target,source}});
-            CleanupGroups();SaveAndRefresh();return;
-        }
-        // Pointer near top/bottom of a tile means reorder, not group.
+        // An icon dragged out of a group joins the dock at the gap shown under the cursor.
         parent.Remove(source);
         int index=Config.Items.IndexOf(target);
-        if(index<0){Config.Items.Add(source);}else Config.Items.Insert(index+(p.Y>visual.ActualHeight/2?1:0),source);
-        CleanupGroups();SaveAndRefresh();
+        if(index<0)Config.Items.Add(source);
+        else
+        {
+            int gap=_extDropIndex>=0?_extDropIndex:_tiles.Count;
+            bool after=target.Kind!="App" || (p.Y>visual.ActualHeight/2);
+            Config.Items.Insert(index+(after&&gap>index?1:0),source);
+        }
+        ClearExternalDrag();CleanupGroups();SaveAndRefresh();
     }
     internal DockItem? Locate(string id,out List<DockItem>? parent)
     {
