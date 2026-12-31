@@ -597,7 +597,7 @@ internal sealed class DockWindow:GlassWindow
         var entry=_tiles.FirstOrDefault(t=>ReferenceEquals(t.Tile,border));
         if(entry.Tile==null)return false;
         _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;
-        StartHeartbeat();
+        foreach(var e in _tiles){e.Scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);e.Scale.ScaleX=1;e.Scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);e.Scale.ScaleY=1;e.Shift.BeginAnimation(TranslateTransform.YProperty,null);e.Shift.Y=0;}
         _dragGhost=new Border{Width=border.ActualWidth,Height=border.ActualHeight,CornerRadius=new CornerRadius(10),
             Background=new VisualBrush(border),Opacity=.82,IsHitTestVisible=false,
             HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
@@ -614,8 +614,8 @@ internal sealed class DockWindow:GlassWindow
         if(!_dragMode||_dragGhost==null)return;
         var point=e.GetPosition(_root);
         if(_dragGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_dragGhost.Width/2;tr.Y=point.Y-_dragGhost.Height/2;}
-        if(_dragTargetItem==null){var first=FindEntryAt(point);if(first.Tile!=null){PreviewReorderGap(first.Index);}}
-        var hit=FindEntryAt(point);
+        if(_dragTargetItem==null){var first=FindEntryAt(point,_dragItem);if(first.Tile!=null){PreviewReorderGap(first.Index);}}
+        var hit=FindEntryAt(point,_dragItem);
         if(hit.Tile==null)return;
         var target=hit.Tile.Tag as DockItem;
         if(target==null||ReferenceEquals(target,_dragTargetItem))return;
@@ -634,10 +634,11 @@ internal sealed class DockWindow:GlassWindow
             Animate(entry.Shift,TranslateTransform.YProperty,shift,140,EasingMode.EaseOut);
         }
     }
-    private (Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local) FindEntryAt(Point point)
+    private (Border Tile,ScaleTransform Scale,TranslateTransform Shift,int Index,int Section,int Local) FindEntryAt(Point point,DockItem? exclude=null)
     {
         foreach(var entry in _tiles)
         {
+            if(exclude!=null&&ReferenceEquals(entry.Tile.Tag,exclude))continue;
             try
             {
                 var bounds=entry.Tile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,entry.Tile.ActualWidth,entry.Tile.ActualHeight));
@@ -669,11 +670,12 @@ internal sealed class DockWindow:GlassWindow
         foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;Touch();
         if(source==null)return;
-        var targetHit=FindEntryAt(point);
+        var targetHit=FindEntryAt(point,source);
         var target=targetHit.Tile!=null?targetHit.Tile.Tag as DockItem:_dragTargetItem;
         if(target==null||ReferenceEquals(target,source))return;
         if(!Config.Items.Contains(source)||!Config.Items.Contains(target))return;
-        bool after=point.Y>targetHit.Tile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,targetHit.Tile.ActualWidth,targetHit.Tile.ActualHeight)).Top+targetHit.Tile.ActualHeight/2;
+        var tb=targetHit.Tile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,targetHit.Tile.ActualWidth,targetHit.Tile.ActualHeight));
+        bool after=point.Y>tb.Top+tb.Height/2;
         Config.Items.Remove(source);
         int index=Config.Items.IndexOf(target);
         if(index>=0)Config.Items.Insert(after?Math.Min(index+1,Config.Items.Count):index,source);
