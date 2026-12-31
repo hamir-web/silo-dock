@@ -174,15 +174,16 @@ internal sealed class DockWindow:GlassWindow
         var back=Ui.IsLightMode?System.Drawing.Color.FromArgb(248,249,252):System.Drawing.Color.FromArgb(24,28,38);
         var text=Ui.IsLightMode?System.Drawing.Color.FromArgb(24,28,38):System.Drawing.Color.FromArgb(247,248,251);
         var accentColor=System.Drawing.Color.FromArgb(accent.R,accent.G,accent.B);
-        var hover=System.Drawing.Color.FromArgb(70,accentColor.R,accentColor.G,accentColor.B);
+        var hover=BlendColor(back,accentColor,0.24);
         _trayMenu.BackColor=back;
         _trayMenu.ForeColor=text;
-        _trayMenu.Renderer=new Forms.ToolStripProfessionalRenderer(new TrayMenuColors(back,text,accentColor,hover));
+        _trayMenu.Renderer=new TrayMenuRenderer(back,text,accentColor,hover);
         foreach(Forms.ToolStripItem item in _trayMenu.Items)
         {
             item.ForeColor=item==_trayUpdate?accentColor:text;
         }
     }
+    private static System.Drawing.Color BlendColor(System.Drawing.Color a,System.Drawing.Color b,double t)=>System.Drawing.Color.FromArgb((int)(a.A+(b.A-a.A)*t),(int)(a.R+(b.R-a.R)*t),(int)(a.G+(b.G-a.G)*t),(int)(a.B+(b.B-a.B)*t));
     private void OpenUpdatePrompt()
     {
         var info=Updates.Latest;
@@ -276,16 +277,17 @@ internal sealed class DockWindow:GlassWindow
         // Avoid windows wider than the screen; the extra columns remain scrollable.
         var maxCols=Math.Max(1,(int)Math.Floor(_screen.WorkingArea.Width*.72/(Config.DockWidth*dpi.DpiScaleX)));
         var effective=Math.Min(cols.Count,maxCols);
-        var previousWidth=Width;
         var previousHeight=Height;
         Width=effective*Config.DockWidth+padLeft+padRight;
         var largest=cols.Count==0?0:cols.Max(c=>c.Sum(i=>i.Kind=="Section"?SectionHeight:TileSize));
         // Height follows the tallest column but never drops below three cells.
         var chromeHeight=65.0+76+14;
         var wantedHeight=chromeHeight+Math.Max(3*TileSize,largest);
-        Height=Math.Min((_screen.WorkingArea.Height-18)/dpi.DpiScaleY-padTop-padBottom,wantedHeight)+padTop+padBottom;
-        if(IsLoaded&&previousHeight>40&&Math.Abs(previousHeight-Height)>0.5)
-            BeginAnimation(HeightProperty,new DoubleAnimation(previousHeight,Height,TimeSpan.FromMilliseconds(220)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
+        var newHeight=Math.Min((_screen.WorkingArea.Height-18)/dpi.DpiScaleY-padTop-padBottom,wantedHeight)+padTop+padBottom;
+        Height=newHeight;
+        BeginAnimation(HeightProperty,IsLoaded&&previousHeight>40&&Math.Abs(previousHeight-newHeight)>0.5
+            ?new DoubleAnimation(previousHeight,newHeight,TimeSpan.FromMilliseconds(220)){FillBehavior=FillBehavior.Stop,EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}}
+            :null);
         _dockGrid.Children.Clear();
         if(_group!=null&&!Config.Items.Any(i=>ReferenceEquals(i,_group.Group)||i.Children.Any(c=>ReferenceEquals(c,_group.Group))))_group.Close();
         _tiles.Clear();
@@ -777,6 +779,17 @@ internal sealed class DockWindow:GlassWindow
         foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;Touch();
         if(source==null)return;
+        if(point.X<-2||point.Y<-2||point.X>_root.ActualWidth+2||point.Y>_root.ActualHeight+2)
+        {
+            foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
+            var dropped=Locate(source.Id,out var droppedParent);
+            if(dropped!=null&&droppedParent!=null)
+            {
+                droppedParent.Remove(dropped);
+                CleanupGroups();SaveAndRefresh();Touch();
+            }
+            return;
+        }
         var targetHit=FindEntryAt(point,source);
         var target=targetHit.Tile!=null?targetHit.Tile.Tag as DockItem:_dragTargetItem;
         if(target==null||ReferenceEquals(target,source))return;
