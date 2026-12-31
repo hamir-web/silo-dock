@@ -50,7 +50,6 @@ internal sealed class DockWindow:GlassWindow
     private bool _dragArmed;
     private long _lastDragEnd;
     private bool _idleNoticeShown;
-    private bool _pulse;
     private long _lastUpdateProbe;
     private long _lastPositionCheck;
     private readonly Grid _host;
@@ -62,15 +61,6 @@ internal sealed class DockWindow:GlassWindow
     private DockItem? _dragTargetItem;
     private Border? _dragGhost;
     private int _dragFromIndex=-1;
-    private bool _pulsing;
-    private long _holdStart;
-    private System.Windows.Threading.DispatcherTimer? _holdTimer;
-    private IntPtr _mouseHook;
-    private MouseHookProc? _mouseProc;
-    private delegate IntPtr MouseHookProc(int nCode,IntPtr wParam,IntPtr lParam);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetWindowsHookEx(int idHook,MouseHookProc callback,IntPtr module,uint threadId);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook,int nCode,IntPtr wParam,IntPtr lParam);
 
     internal DockWindow(DockConfig cfg):base(cfg)
     {
@@ -127,7 +117,6 @@ internal sealed class DockWindow:GlassWindow
                 if(_expanded)RequestGlassCapture();
             }),DispatcherPriority.Loaded);
             _timer.Start();
-            InstallHoldWatch();
         };
         Closing+=(_,e)=>
         {
@@ -135,8 +124,6 @@ internal sealed class DockWindow:GlassWindow
         };
         Closed+=(_,_)=>
         {
-            _holdTimer?.Stop();
-            if(_mouseHook!=IntPtr.Zero){UnhookWindowsHookEx(_mouseHook);_mouseHook=IntPtr.Zero;}
         };
     }
 
@@ -1045,67 +1032,6 @@ internal sealed class DockWindow:GlassWindow
         if(!Config.FollowActiveMonitor)Config.MonitorDevice=_screen.DeviceName;
         SaveAndRefresh();
     }
-    // A press-and-hold on any icon outside the dock peeks the dock out a few pixels
-    // and pulses the accent indicator like a heartbeat.
-    private void InstallHoldWatch()
-    {
-        if(_mouseHook!=IntPtr.Zero)return;
-        _mouseProc=OnGlobalMouse;
-        _mouseHook=SetWindowsHookEx(14,_mouseProc,IntPtr.Zero,0);
-    }
-    private IntPtr OnGlobalMouse(int nCode,IntPtr wParam,IntPtr lParam)
-    {
-        if(nCode>=0)
-        {
-            var message=wParam.ToInt32();
-            if(message==0x0201)StartHoldWatch();
-            else if(message==0x0202)StopHoldWatch();
-        }
-        return CallNextHookEx(_mouseHook,nCode,wParam,lParam);
-    }
-    private void StartHoldWatch()
-    {
-        _holdStart=Environment.TickCount64;
-        if(_holdTimer==null)
-        {
-            _holdTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(60)};
-            _holdTimer.Tick+=(_,_)=>CheckHold();
-        }
-        _holdTimer.Start();
-    }
-    private void CheckHold()
-    {
-        var down=(Forms.Control.MouseButtons&Forms.MouseButtons.Left)!=0;
-        if(!down){StopHoldWatch();return;}
-        if(_pulsing||Environment.TickCount64-_holdStart<450)return;
-        if(System.Windows.Application.Current.Windows.Cast<Window>().Any(w=>w.IsActive&&!ReferenceEquals(w,this)))return;
-        BeginPulse();
-    }
-    private void StopHoldWatch()
-    {
-        _holdTimer?.Stop();
-        if(_pulsing)EndPulse();
-    }
-    private void BeginPulse()
-    {
-        _pulsing=true;_pulse=true;
-        var indicator=_outerIndicator;
-        if(indicator==null)return;
-        var ease=new QuadraticEase{EasingMode=EasingMode.EaseInOut};
-        var beat=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1100),RepeatBehavior=RepeatBehavior.Forever};
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(0),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(98,KeyTime.FromPercent(0.22),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(46,KeyTime.FromPercent(0.45),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(86,KeyTime.FromPercent(0.68),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(1),ease));
-        indicator.BeginAnimation(HeightProperty,beat);
-    }
-    private void EndPulse()
-    {
-        _pulsing=false;_pulse=false;
-        _outerIndicator?.BeginAnimation(HeightProperty,null);
-        Place();
-    }
     protected override void OnSystemAccentChanged()
     {
         if(Config.Theme!="Windows")return;
@@ -1151,12 +1077,11 @@ internal sealed class DockWindow:GlassWindow
         if(inside||near){_expanded=true;_lastTouch=now;}
         else if(!Config.AlwaysVisible&&!_holding&&now-_lastTouch>Config.HideDelayMs)_expanded=false;
         else if(Config.AlwaysVisible)_expanded=true;
-        if(_pulse)_lastTouch=now;
         if(!_expanded&&_group!=null)_group.Close();
         if(_dragMode&&Keyboard.IsKeyDown(Key.Escape))CancelDockDrag();
         if(_expanded&&!wasExpanded)RequestGlassCapture();
         if(_progress>=.995&&_hoverIndex>=0&&_hoverApplied!=_hoverIndex){_hoverApplied=_hoverIndex;HoverTile(_hoverIndex);}
-        var target=_expanded?1.0:(_pulse?0.12:0.0);
+        var target=_expanded?1.0:0.0;
         if(Math.Abs(_linear-target)>.002)
         {
             // Time-based linear travel + smoothstep, so the first frame never jumps.
