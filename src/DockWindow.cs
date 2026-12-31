@@ -52,6 +52,15 @@ internal sealed class DockWindow:GlassWindow
     private bool _idleNoticeShown;
     private long _lastUpdateProbe;
     private long _lastPositionCheck;
+    private bool _holdPing;
+    private long _holdStart;
+    private System.Windows.Threading.DispatcherTimer? _holdTimer;
+    private IntPtr _mouseHook;
+    private MouseHookProc? _mouseProc;
+    private delegate IntPtr MouseHookProc(int nCode,IntPtr wParam,IntPtr lParam);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SetWindowsHookEx(int idHook,MouseHookProc callback,IntPtr module,uint threadId);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook,int nCode,IntPtr wParam,IntPtr lParam);
     private readonly Grid _host;
     private FrameworkElement? _winterDecor;
     private FrameworkElement? _winterHat;
@@ -117,6 +126,7 @@ internal sealed class DockWindow:GlassWindow
                 if(_expanded)RequestGlassCapture();
             }),DispatcherPriority.Loaded);
             _timer.Start();
+            InstallHoldWatch();
         };
         Closing+=(_,e)=>
         {
@@ -124,6 +134,8 @@ internal sealed class DockWindow:GlassWindow
         };
         Closed+=(_,_)=>
         {
+            _holdTimer?.Stop();
+            if(_mouseHook!=IntPtr.Zero){UnhookWindowsHookEx(_mouseHook);_mouseHook=IntPtr.Zero;}
         };
     }
 
@@ -728,20 +740,63 @@ internal sealed class DockWindow:GlassWindow
     // handle itself pulses softly so the eye is drawn to the dock's place at the edge.
     private void StartHeartbeat(){}
     private void StopHeartbeat(){}
+    // Press-and-hold anywhere (e.g. starting a drag on an icon) brings the ping up;
+    // a plain click, double-click or right-click never does.
+    private void InstallHoldWatch()
+    {
+        if(_mouseHook!=IntPtr.Zero)return;
+        _mouseProc=OnGlobalMouse;
+        _mouseHook=SetWindowsHookEx(14,_mouseProc,IntPtr.Zero,0);
+    }
+    private IntPtr OnGlobalMouse(int nCode,IntPtr wParam,IntPtr lParam)
+    {
+        if(nCode>=0)
+        {
+            var message=wParam.ToInt32();
+            if(message==0x0201)StartHoldWatch();
+            else if(message==0x0202)StopHoldWatch();
+        }
+        return CallNextHookEx(_mouseHook,nCode,wParam,lParam);
+    }
+    private void StartHoldWatch()
+    {
+        _holdStart=Environment.TickCount64;
+        if(_holdTimer==null)
+        {
+            _holdTimer=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromMilliseconds(50)};
+            _holdTimer.Tick+=(_,_)=>CheckHold();
+        }
+        _holdTimer.Start();
+    }
+    private void CheckHold()
+    {
+        var down=(Forms.Control.MouseButtons&Forms.MouseButtons.Left)!=0;
+        if(!down){StopHoldWatch();return;}
+        if(_holdPing||Environment.TickCount64-_holdStart<450)return;
+        _holdPing=true;
+        if(_progress<.02)StartEdgePulse();
+    }
+    private void StopHoldWatch()
+    {
+        _holdTimer?.Stop();
+        if(!_holdPing)return;
+        _holdPing=false;
+        StopEdgePulse();
+    }
     // Ping effect behind the yellow edge handle: echoes stretch out from the handle
     // one after another and fade away, while the handle itself stays the same width.
     private void StartEdgePulse()
     {
         if(_edgePulsing||_edgePings.Count==0)return;
         _edgePulsing=true;
-        var duration=TimeSpan.FromMilliseconds(1500);
+        var duration=TimeSpan.FromMilliseconds(2200);
         for(int i=0;i<_edgePings.Count;i++)
         {
             var ping=_edgePings[i];
-            var delay=TimeSpan.FromMilliseconds(i*350);
-            var grow=new DoubleAnimation(64,112,duration){BeginTime=delay,RepeatBehavior=RepeatBehavior.Forever,
+            var delay=TimeSpan.FromMilliseconds(i*500);
+            var grow=new DoubleAnimation(64,170,duration){BeginTime=delay,RepeatBehavior=RepeatBehavior.Forever,
                 EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
-            var fade=new DoubleAnimation(0.75,0,duration){BeginTime=delay,RepeatBehavior=RepeatBehavior.Forever,
+            var fade=new DoubleAnimation(0.7,0,duration){BeginTime=delay,RepeatBehavior=RepeatBehavior.Forever,
                 EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
             ping.BeginAnimation(FrameworkElement.HeightProperty,grow);
             ping.BeginAnimation(UIElement.OpacityProperty,fade);
@@ -1239,7 +1294,7 @@ internal sealed class DockWindow:GlassWindow
     private void UpdateIndicators()
     {
         if(_edgeHandle!=null)_edgeHandle.Opacity=Math.Clamp(1-_progress*3,0,1);
-        if(_progress<.02)StartEdgePulse();else StopEdgePulse();
+        if(_progress<.02&&_holdPing)StartEdgePulse();else StopEdgePulse();
         if(_outerIndicator!=null)_outerIndicator.Opacity=Math.Clamp((_progress-.7)*3.34,0,1);
         _outer.Opacity=Math.Clamp(_linear*2.4,0,1);
         var collapsed=_progress<0.02;
