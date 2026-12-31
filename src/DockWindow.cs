@@ -33,7 +33,7 @@ internal sealed class DockWindow:GlassWindow
     private long _fileDragSince;
     private long _lastInvite;
     private readonly TranslateTransform _nudge=new();
-    private readonly ScaleTransform _edgePulse=new(1,1);
+    private readonly List<Border> _edgePings=new();
     private bool _edgePulsing;
     private readonly Forms.NotifyIcon _tray;
     private Forms.Screen _screen;
@@ -288,12 +288,23 @@ internal sealed class DockWindow:GlassWindow
         // expanded active indicator belongs to the OUTER edge of the dock.
         // The former is right-aligned on a right dock; the latter is left-aligned.
         if(_edgeHandle!=null)_root.Children.Remove(_edgeHandle);
+        foreach(var oldPing in _edgePings)_root.Children.Remove(oldPing);
+        _edgePings.Clear();_edgePulsing=false;
+        for(int i=0;i<3;i++)
+        {
+            var ping=new Border{Width=5,Height=64,Background=Ui.Brush(Ui.BorderColor(Config)),
+                CornerRadius=new CornerRadius(2.5),Opacity=0,IsHitTestVisible=false,
+                HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
+                Margin=Config.Edge=="Right"?new Thickness(4,0,0,0):new Thickness(0,0,4,0),
+                VerticalAlignment=VerticalAlignment.Center};
+            _root.Children.Add(ping);
+            _edgePings.Add(ping);
+        }
         _edgeHandle=new Border{Width=5,Height=64,Background=Ui.Brush(Ui.BorderColor(Config)),
             CornerRadius=new CornerRadius(2.5),
             HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
             Margin=Config.Edge=="Right"?new Thickness(4,0,0,0):new Thickness(0,0,4,0),
-            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false,
-            RenderTransformOrigin=new Point(0.5,0.5),RenderTransform=_edgePulse};
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
         _root.Children.Add(_edgeHandle);
         _outerIndicator=new Border{Width=4,Height=55,Background=Ui.Brush(Ui.BorderColor(Config)),
             CornerRadius=new CornerRadius(2),
@@ -717,28 +728,36 @@ internal sealed class DockWindow:GlassWindow
     // handle itself pulses softly so the eye is drawn to the dock's place at the edge.
     private void StartHeartbeat(){}
     private void StopHeartbeat(){}
-    // The yellow edge handle that marks where the hidden dock lives pulses softly.
+    // Ping effect behind the yellow edge handle: echoes stretch out from the handle
+    // one after another and fade away, while the handle itself stays the same width.
     private void StartEdgePulse()
     {
-        if(_edgePulsing)return;
+        if(_edgePulsing||_edgePings.Count==0)return;
         _edgePulsing=true;
-        var ease=new SineEase{EasingMode=EasingMode.EaseInOut};
-        var beat=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1400),RepeatBehavior=RepeatBehavior.Forever};
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(0),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1.32,KeyTime.FromPercent(.3),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(.6),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1.15,KeyTime.FromPercent(.78),ease));
-        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(1),ease));
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,beat);
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,beat);
+        var duration=TimeSpan.FromMilliseconds(1500);
+        for(int i=0;i<_edgePings.Count;i++)
+        {
+            var ping=_edgePings[i];
+            var delay=TimeSpan.FromMilliseconds(i*350);
+            var grow=new DoubleAnimation(64,112,duration){BeginTime=delay,RepeatBehavior=RepeatBehavior.Forever,
+                EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
+            var fade=new DoubleAnimation(0.75,0,duration){BeginTime=delay,RepeatBehavior=RepeatBehavior.Forever,
+                EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
+            ping.BeginAnimation(FrameworkElement.HeightProperty,grow);
+            ping.BeginAnimation(UIElement.OpacityProperty,fade);
+        }
     }
     private void StopEdgePulse()
     {
         if(!_edgePulsing)return;
         _edgePulsing=false;
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,null);
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,null);
-        _edgePulse.ScaleX=1;_edgePulse.ScaleY=1;
+        foreach(var ping in _edgePings)
+        {
+            ping.BeginAnimation(FrameworkElement.HeightProperty,null);
+            ping.BeginAnimation(UIElement.OpacityProperty,null);
+            ping.Opacity=0;
+            ping.Height=64;
+        }
     }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
