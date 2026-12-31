@@ -33,8 +33,8 @@ internal sealed class DockWindow:GlassWindow
     private long _fileDragSince;
     private long _lastInvite;
     private readonly TranslateTransform _nudge=new();
-    private readonly TranslateTransform _heartShift=new();
-    private bool _heartbeat;
+    private readonly ScaleTransform _edgePulse=new(1,1);
+    private bool _edgePulsing;
     private readonly Forms.NotifyIcon _tray;
     private Forms.Screen _screen;
     private bool _expanded;
@@ -305,13 +305,14 @@ internal sealed class DockWindow:GlassWindow
             CornerRadius=new CornerRadius(2.5),
             HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
             Margin=Config.Edge=="Right"?new Thickness(4,0,0,0):new Thickness(0,0,4,0),
-            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false,
+            RenderTransformOrigin=new Point(0.5,0.5),RenderTransform=_edgePulse};
         _root.Children.Add(_edgeHandle);
         _outerIndicator=new Border{Width=4,Height=55,Background=Ui.Brush(Ui.BorderColor(Config)),
             CornerRadius=new CornerRadius(2),
             HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
             Margin=Config.Edge=="Right"?new Thickness(-2,0,0,0):new Thickness(0,0,-2,0),
-            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false,RenderTransform=_heartShift};
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
         Grid.SetRowSpan(_outerIndicator,3);_dockGrid.Children.Add(_outerIndicator);
         UpdateIndicators();
         ApplyWinterDecor();
@@ -724,26 +725,28 @@ internal sealed class DockWindow:GlassWindow
         _lastFileDrag=now;
         StartHeartbeat();
     }
-    // A soft heartbeat on the yellow edge indicator: nudges up and down a few pixels
-    // to draw the eye while an icon is being held for moving.
+    // While an icon is held for moving (or a file is dragged to the dock) the edge
+    // handle itself pulses softly so the eye is drawn to the dock's place at the edge.
     private void StartHeartbeat()
     {
-        if(_heartbeat)return;
-        _heartbeat=true;
-        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1500),RepeatBehavior=RepeatBehavior.Forever};
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(0),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(-6,KeyTime.FromPercent(.25),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(.5),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(6,KeyTime.FromPercent(.75),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(1),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        _heartShift.BeginAnimation(TranslateTransform.YProperty,frames);
+        if(_edgePulsing)return;
+        _edgePulsing=true;
+        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1100),RepeatBehavior=RepeatBehavior.Forever};
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(0),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1.35,KeyTime.FromPercent(.3),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(.6),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1.15,KeyTime.FromPercent(.78),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(1),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,frames);
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,frames);
     }
     private void StopHeartbeat()
     {
-        if(!_heartbeat)return;
-        _heartbeat=false;
-        _heartShift.BeginAnimation(TranslateTransform.YProperty,null);
-        _heartShift.Y=0;
+        if(!_edgePulsing)return;
+        _edgePulsing=false;
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,null);
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+        _edgePulse.ScaleX=1;_edgePulse.ScaleY=1;
     }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
