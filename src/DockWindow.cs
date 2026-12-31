@@ -276,12 +276,16 @@ internal sealed class DockWindow:GlassWindow
         // Avoid windows wider than the screen; the extra columns remain scrollable.
         var maxCols=Math.Max(1,(int)Math.Floor(_screen.WorkingArea.Width*.72/(Config.DockWidth*dpi.DpiScaleX)));
         var effective=Math.Min(cols.Count,maxCols);
+        var previousWidth=Width;
+        var previousHeight=Height;
         Width=effective*Config.DockWidth+padLeft+padRight;
         var largest=cols.Count==0?0:cols.Max(c=>c.Sum(i=>i.Kind=="Section"?SectionHeight:TileSize));
         // Height follows the tallest column but never drops below three cells.
         var chromeHeight=65.0+76+14;
         var wantedHeight=chromeHeight+Math.Max(3*TileSize,largest);
         Height=Math.Min((_screen.WorkingArea.Height-18)/dpi.DpiScaleY-padTop-padBottom,wantedHeight)+padTop+padBottom;
+        if(IsLoaded&&previousHeight>40&&Math.Abs(previousHeight-Height)>0.5)
+            BeginAnimation(HeightProperty,new DoubleAnimation(previousHeight,Height,TimeSpan.FromMilliseconds(220)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}});
         _dockGrid.Children.Clear();
         if(_group!=null&&!Config.Items.Any(i=>ReferenceEquals(i,_group.Group)||i.Children.Any(c=>ReferenceEquals(c,_group.Group))))_group.Close();
         _tiles.Clear();
@@ -702,6 +706,7 @@ internal sealed class DockWindow:GlassWindow
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
         _dragItem=null;_dragTargetItem=null;_holding=false;_groupHoldTarget=null;_groupHoldStart=0;
+        _lastDragEnd=Environment.TickCount64;
         if(target.Kind=="Group")
         {
             Locate(source.Id,out var parent);
@@ -762,6 +767,7 @@ internal sealed class DockWindow:GlassWindow
     }
     private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
     {
+        _lastDragEnd=Environment.TickCount64;
         if(!_dragMode)return;
         var point=e.GetPosition(_root);
         var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
@@ -1322,6 +1328,7 @@ internal sealed class DockWindow:GlassWindow
         else if(Config.AlwaysVisible)_expanded=true;
         if(!_expanded&&_group!=null)_group.Close();
         if(_dragMode&&Keyboard.IsKeyDown(Key.Escape))CancelDockDrag();
+        if(_dragMode&&_groupHoldTarget!=null&&_groupHoldStart>0&&now-_groupHoldStart>=1000){var held=_groupHoldTarget;_groupHoldStart=0;CompleteHold(held);}
         if(_expanded&&!wasExpanded)RequestGlassCapture();
         if(_progress>=.995&&_hoverIndex>=0&&_hoverApplied!=_hoverIndex){_hoverApplied=_hoverIndex;HoverTile(_hoverIndex);}
         var target=_expanded?1.0:0.0;
