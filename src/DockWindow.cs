@@ -49,6 +49,7 @@ internal sealed class DockWindow:GlassWindow
     private Point _dragStart;
     private bool _dragArmed;
     private long _lastDragEnd;
+    private bool _dragOutside;
     private bool _idleNoticeShown;
     private long _lastUpdateProbe;
     private long _lastPositionCheck;
@@ -513,7 +514,7 @@ internal sealed class DockWindow:GlassWindow
         var size=TileSize;
         var idle=IdleManager.IsIdle(item);
         var framed=item.Kind=="Group";
-        var cellPadding=framed?8.0:6.0;
+        var cellPadding=framed?4.0:6.0;
         // No outer gap between tiles: the hit area is edge-to-edge so hovering
         // never drops between icons. Breathing room comes from inner padding.
         var frame=new Border{CornerRadius=new CornerRadius(10),Background=System.Windows.Media.Brushes.Transparent};
@@ -532,11 +533,30 @@ internal sealed class DockWindow:GlassWindow
         var inner=new Grid();
         if(item.Kind=="Group")
         {
-            inner.Children.Add(IconShapes.Groups(Math.Max(18,size*.5),Ui.Brush(Ui.SoftGold)));
-            var count=new Border{Background=Ui.B(230,128,95,25),CornerRadius=new CornerRadius(9),
-                HorizontalAlignment=HorizontalAlignment.Right,VerticalAlignment=VerticalAlignment.Bottom,
-                Margin=new Thickness(1),Padding=new Thickness(5,1,5,1),Child=Ui.Text(item.Children.Count.ToString(),9,true)};
-            inner.Children.Add(count);
+            // Folder-style preview: the first four members sit in a 2x2 grid.
+            double cell=(size-2*cellPadding-2)/2;
+            var preview=new Grid{Width=size-2*cellPadding,Height=size-2*cellPadding,
+                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
+            for(int i=0;i<2;i++){preview.ColumnDefinitions.Add(new ColumnDefinition());preview.RowDefinitions.Add(new RowDefinition());}
+            var kids=item.Children.Take(4).ToList();
+            for(int k=0;k<kids.Count;k++)
+            {
+                var kid=kids[k];
+                var art=Ui.CustomIcon(kid)??Ui.PathIcon(kid.Path);
+                FrameworkElement el;
+                if(art!=null)
+                {
+                    var picture=new WpfImage{Source=art,Stretch=Stretch.Uniform,SnapsToDevicePixels=true};
+                    RenderOptions.SetBitmapScalingMode(picture,BitmapScalingMode.HighQuality);
+                    el=picture;
+                }
+                else el=IconShapes.Folder(cell-2,Ui.Brush(Ui.SoftGold));
+                el.Width=cell;el.Height=cell;el.Margin=new Thickness(1);
+                if(kids.Count==1){Grid.SetRow(el,0);Grid.SetColumn(el,0);Grid.SetRowSpan(el,2);Grid.SetColumnSpan(el,2);el.HorizontalAlignment=HorizontalAlignment.Center;el.VerticalAlignment=VerticalAlignment.Center;}
+                else{Grid.SetRow(el,k/2);Grid.SetColumn(el,k%2);}
+                preview.Children.Add(el);
+            }
+            inner.Children.Add(preview);
         }
         else
         {
@@ -659,7 +679,7 @@ internal sealed class DockWindow:GlassWindow
         if(tile is not Border border)return false;
         var entry=_tiles.FirstOrDefault(t=>ReferenceEquals(t.Tile,border));
         if(entry.Tile==null)return false;
-        _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;
+        _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;_dragOutside=false;
         foreach(var e in _tiles){e.Scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);e.Scale.ScaleX=1;e.Scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);e.Scale.ScaleY=1;e.Shift.BeginAnimation(TranslateTransform.YProperty,null);e.Shift.Y=0;}
         _dragGhost=new Border{Width=border.ActualWidth,Height=border.ActualHeight,CornerRadius=new CornerRadius(10),
             Background=new VisualBrush(border),Opacity=.82,IsHitTestVisible=false,
@@ -676,7 +696,26 @@ internal sealed class DockWindow:GlassWindow
     {
         if(!_dragMode||_dragGhost==null)return;
         var point=e.GetPosition(_root);
-        if(_dragGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_dragGhost.Width/2;tr.Y=point.Y-_dragGhost.Height/2;}
+        bool outside=point.X<0||point.Y<0||point.X>_root.ActualWidth||point.Y>_root.ActualHeight;
+        if(_dragGhost.RenderTransform is TranslateTransform tr)
+        {
+            double gx=point.X-_dragGhost.Width/2,gy=point.Y-_dragGhost.Height/2;
+            if(outside)
+            {
+                gx=Math.Max(6,Math.Min(_root.ActualWidth-_dragGhost.Width-6,gx));
+                gy=Math.Max(6,Math.Min(_root.ActualHeight-_dragGhost.Height-6,gy));
+            }
+            tr.X=gx;tr.Y=gy;
+        }
+        if(outside!=_dragOutside)
+        {
+            _dragOutside=outside;
+            _dragGhost.Opacity=outside?.5:.82;
+            _dragGhost.BorderThickness=outside?new Thickness(2):new Thickness(0);
+            _dragGhost.BorderBrush=outside?Ui.Brush(System.Windows.Media.Color.FromRgb(226,84,84)):null;
+            if(outside)foreach(var e2 in _tiles)Animate(e2.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
+        }
+        if(outside){_groupHoldTarget=null;_groupHoldStart=0;return;}
         if(_dragTargetItem==null){var first=FindEntryAt(point,_dragItem);if(first.Tile!=null){PreviewReorderGap(first.Index);}}
         var hit=FindEntryAt(point,_dragItem);
         if(hit.Tile==null){_groupHoldTarget=null;_groupHoldStart=0;return;}
@@ -769,15 +808,16 @@ internal sealed class DockWindow:GlassWindow
     }
     private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
     {
-        _lastDragEnd=Environment.TickCount64;
         if(!_dragMode)return;
+        _lastDragEnd=Environment.TickCount64;
         var point=e.GetPosition(_root);
         var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
         if(ghost!=null)_root.Children.Remove(ghost);
         if(Mouse.Captured!=null)Mouse.Capture(null);
         if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
         foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
-        var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;Touch();
+        foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
+        var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;_dragOutside=false;Touch();
         if(source==null)return;
         if(point.X<-2||point.Y<-2||point.X>_root.ActualWidth+2||point.Y>_root.ActualHeight+2)
         {
@@ -826,6 +866,7 @@ internal sealed class DockWindow:GlassWindow
             if(e.LeftButton!=MouseButtonState.Pressed)return;
             if((e.GetPosition(tile)-_dragStart).Length<Math.Max(SystemParameters.MinimumHorizontalDragDistance,SystemParameters.MinimumVerticalDragDistance))return;
             if(StartDockDrag(item,tile))return;
+            if(item.Kind=="Group")return;
             _dragArmed=true;_holding=true;
             try
             {
