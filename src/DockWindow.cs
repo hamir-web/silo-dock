@@ -67,8 +67,12 @@ internal sealed class DockWindow:GlassWindow
     private bool _updatePromptOpen;
     private bool _dragMode;
     private DockItem? _dragItem;
+    private DockItem? _groupHoldTarget;
+    private long _groupHoldStart;
     private DockItem? _dragTargetItem;
     private Border? _dragGhost;
+    private Border? _extGhost;
+    private int _extDropIndex=-1;
     private int _dragFromIndex=-1;
 
     internal DockWindow(DockConfig cfg):base(cfg)
@@ -99,13 +103,9 @@ internal sealed class DockWindow:GlassWindow
         Microsoft.Win32.SystemEvents.PowerModeChanged+=(_,e)=>{if(e.Mode==Microsoft.Win32.PowerModes.Resume)Dispatcher.BeginInvoke(new Action(RefreshScreen));};
         AllowDrop=true;
         DragOver+=OnRootDragOver;
+        DragLeave+=(_,_)=>ClearExternalDrag();
         Drop+=OnRootDrop;
-        var trayMenu=new Forms.ContextMenuStrip();
-        trayMenu.Items.Add("Show Dock",null,(_,_)=>Dispatcher.Invoke(Expand));
-        trayMenu.Items.Add("Add programs...",null,(_,_)=>Dispatcher.Invoke(OpenPicker));
-        trayMenu.Items.Add("Settings...",null,(_,_)=>Dispatcher.Invoke(OpenSettings));
-        trayMenu.Items.Add("Next monitor",null,(_,_)=>Dispatcher.Invoke(NextMonitor));
-        trayMenu.Items.Add("Exit",null,(_,_)=>Dispatcher.Invoke(Exit));
+        var trayMenu=BuildTrayMenu();
         _tray=new Forms.NotifyIcon
         {
             Icon=LoadTrayIcon(),
@@ -139,6 +139,63 @@ internal sealed class DockWindow:GlassWindow
         };
     }
 
+    private Forms.ContextMenuStrip? _trayMenu;
+    private Forms.ToolStripMenuItem? _trayUpdate;
+    private Forms.ContextMenuStrip BuildTrayMenu()
+    {
+        var menu=new Forms.ContextMenuStrip{ShowImageMargin=false,ShowCheckMargin=false};
+        menu.Items.Add(TrayItem("Show Dock",()=>Expand()));
+        menu.Items.Add(TrayItem("Add programs...",OpenPicker));
+        menu.Items.Add(TrayItem("Settings...",OpenSettings));
+        menu.Items.Add(TrayItem("Next monitor",NextMonitor));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        _trayUpdate=TrayItem("Update available",OpenUpdatePrompt);
+        _trayUpdate.Visible=false;
+        menu.Items.Add(_trayUpdate);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        menu.Items.Add(TrayItem("Exit",Exit));
+        _trayMenu=menu;
+        ApplyTrayTheme();
+        return menu;
+    }
+    private Forms.ToolStripMenuItem TrayItem(string text,Action action)
+    {
+        var item=new Forms.ToolStripMenuItem(text);
+        item.Click+=(_,_)=>action();
+        item.Padding=new Forms.Padding(6,3,10,3);
+        return item;
+    }
+    // The tray menu is a WinForms control, so its colours are set explicitly
+    // from the active dock theme.
+    private void ApplyTrayTheme()
+    {
+        if(_trayMenu==null)return;
+        var accent=Ui.AccentColor;
+        var back=Ui.IsLightMode?System.Drawing.Color.FromArgb(248,249,252):System.Drawing.Color.FromArgb(24,28,38);
+        var text=Ui.IsLightMode?System.Drawing.Color.FromArgb(24,28,38):System.Drawing.Color.FromArgb(247,248,251);
+        var accentColor=System.Drawing.Color.FromArgb(accent.R,accent.G,accent.B);
+        var hover=System.Drawing.Color.FromArgb(70,accentColor.R,accentColor.G,accentColor.B);
+        _trayMenu.BackColor=back;
+        _trayMenu.ForeColor=text;
+        _trayMenu.Renderer=new Forms.ToolStripProfessionalRenderer(new TrayMenuColors(back,text,accentColor,hover));
+        foreach(Forms.ToolStripItem item in _trayMenu.Items)
+        {
+            item.ForeColor=item==_trayUpdate?accentColor:text;
+        }
+    }
+    private void OpenUpdatePrompt()
+    {
+        var info=Updates.Latest;
+        if(info==null||!Updates.IsNewer(info)||_updatePromptOpen)return;
+        _updatePromptOpen=true;
+        try
+        {
+            var window=new UpdatePromptWindow(Config,info);
+            window.Closed+=(_,_)=>_updatePromptOpen=false;
+            window.Show();
+        }
+        catch{_updatePromptOpen=false;}
+    }
     private static System.Drawing.Icon LoadTrayIcon()
     {
         try
@@ -616,11 +673,55 @@ internal sealed class DockWindow:GlassWindow
         if(_dragGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_dragGhost.Width/2;tr.Y=point.Y-_dragGhost.Height/2;}
         if(_dragTargetItem==null){var first=FindEntryAt(point,_dragItem);if(first.Tile!=null){PreviewReorderGap(first.Index);}}
         var hit=FindEntryAt(point,_dragItem);
-        if(hit.Tile==null)return;
+        if(hit.Tile==null){_groupHoldTarget=null;_groupHoldStart=0;return;}
         var target=hit.Tile.Tag as DockItem;
-        if(target==null||ReferenceEquals(target,_dragTargetItem))return;
-        _dragTargetItem=target;
-        PreviewReorderGap(hit.Index);
+        if(target==null){_groupHoldTarget=null;_groupHoldStart=0;return;}
+        var now=Environment.TickCount64;
+        if(!ReferenceEquals(target,_dragTargetItem))
+        {
+            _dragTargetItem=target;
+            PreviewReorderGap(hit.Index);
+            _groupHoldTarget=target;_groupHoldStart=now;
+            return;
+        }
+        if(_groupHoldTarget!=null&&ReferenceEquals(_groupHoldTarget,target)&&_groupHoldStart>0&&now-_groupHoldStart>=1000)
+        {
+            _groupHoldStart=0;
+            CompleteHold(target);
+        }
+    }
+    // Keeping an icon over another one for a second groups them; keeping it over a
+    // group folder for a second drops the icon into that group.
+    private void CompleteHold(DockItem target)
+    {
+        var source=_dragItem;
+        if(source==null||ReferenceEquals(source,target))return;
+        var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
+        if(ghost!=null)_root.Children.Remove(ghost);
+        if(Mouse.Captured!=null)Mouse.Capture(null);
+        foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
+        foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
+        _dragItem=null;_dragTargetItem=null;_holding=false;_groupHoldTarget=null;_groupHoldStart=0;
+        if(target.Kind=="Group")
+        {
+            Locate(source.Id,out var parent);
+            if(parent==null||parent.Contains(target))return;
+            parent.Remove(source);
+            target.Children.Add(source);
+            CleanupGroups();SaveAndRefresh();Touch();
+            return;
+        }
+        if(source.Kind!="App"||target.Kind!="App")return;
+        var name=PromptWindow.Ask(this,"Name your new group","New group");
+        if(name==null)return;
+        Locate(source.Id,out var sourceParent);
+        if(sourceParent==null||!Config.Items.Contains(target))return;
+        sourceParent.Remove(source);
+        int targetIndex=Config.Items.IndexOf(target);
+        if(targetIndex<0)return;
+        Config.Items.RemoveAt(targetIndex);
+        Config.Items.Insert(targetIndex,new DockItem{Kind="Group",Name=name,Children=new(){target,source}});
+        CleanupGroups();SaveAndRefresh();Touch();
     }
     private void PreviewReorderGap(int to)
     {
@@ -721,7 +822,7 @@ internal sealed class DockWindow:GlassWindow
             e.Effects=e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:
                 e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
             e.Handled=true;
-            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
+            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)){InviteDrop();ExternalDragOver(e);}
             Touch();
         };
         tile.Drop+=(_,e)=>{e.Handled=true;TileDrop(item,e,tile);};
@@ -816,16 +917,58 @@ internal sealed class DockWindow:GlassWindow
             ping.Height=64;
         }
     }
+    // Dragging a file from the desktop over the dock shows the file icon under the
+    // cursor and opens a gap at the spot where it would land.
+    private void ExternalDragOver(DragEventArgs e)
+    {
+        if(e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] files||files.Length==0)return;
+        var point=e.GetPosition(_root);
+        if(_extGhost==null)
+        {
+            var image=new WpfImage{Source=Ui.PathIcon(files[0]),Width=42,Height=42,Stretch=Stretch.Uniform,IsHitTestVisible=false};
+            _extGhost=new Border{Width=48,Height=48,CornerRadius=new CornerRadius(10),Background=Ui.B(60,0,0,0),
+                Child=image,IsHitTestVisible=false,HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
+                RenderTransform=new TranslateTransform()};
+            _root.Children.Add(_extGhost);
+        }
+        if(_extGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_extGhost.Width/2;tr.Y=point.Y-_extGhost.Height/2;}
+        PreviewExternalGap(point);
+    }
+    private void PreviewExternalGap(Point point)
+    {
+        int index=_tiles.Count;
+        for(int i=0;i<_tiles.Count;i++)
+        {
+            var t=_tiles[i].Tile;
+            try
+            {
+                var b=t.TransformToAncestor(_root).TransformBounds(new Rect(0,0,t.ActualWidth,t.ActualHeight));
+                if(point.Y<b.Top+b.Height/2){index=i;break;}
+            }
+            catch{}
+        }
+        if(index==_extDropIndex)return;
+        _extDropIndex=index;
+        foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,entry.Index>=index?TileSize:0,120,EasingMode.EaseOut);
+    }
+    private void ClearExternalDrag()
+    {
+        if(_extGhost==null&&_extDropIndex<0)return;
+        if(_extGhost!=null){_root.Children.Remove(_extGhost);_extGhost=null;}
+        _extDropIndex=-1;
+        foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,120,EasingMode.EaseOut);
+    }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
         e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
             e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:DragDropEffects.None;
         e.Handled=true;
-        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
+        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)){InviteDrop();ExternalDragOver(e);}
         Touch();
     }
     private void OnRootDrop(object sender,DragEventArgs e)
     {
+        ClearExternalDrag();
         if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop) && e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
             AddPaths(files);
         else if(e.Data.GetDataPresent("HamirDock.Internal") && e.Data.GetData("HamirDock.Internal") is string id)
@@ -841,6 +984,7 @@ internal sealed class DockWindow:GlassWindow
         {
             if(e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
                 AddPaths(files,target.Kind=="Group"?target:null);
+            ClearExternalDrag();
             return;
         }
         if(!e.Data.GetDataPresent("HamirDock.Internal") || e.Data.GetData("HamirDock.Internal") is not string id)return;
@@ -1212,18 +1356,16 @@ internal sealed class DockWindow:GlassWindow
     private async Task CheckUpdatesAsync()
     {
         var info=await Updates.CheckAsync();
-        if(info==null||!Updates.IsNewer(info)||_updatePromptOpen)return;
+        if(info==null||!Updates.IsNewer(info))return;
         Dispatcher.BeginInvoke(new Action(()=>
         {
-            if(_updatePromptOpen||!Config.AutoUpdate)return;
-            _updatePromptOpen=true;
-            try
+            if(_trayUpdate!=null)
             {
-                var window=new UpdatePromptWindow(Config,info);
-                window.Closed+=(_,_)=>_updatePromptOpen=false;
-                window.Show();
+                _trayUpdate.Text="Update available — v"+info.Version;
+                _trayUpdate.Visible=true;
             }
-            catch{_updatePromptOpen=false;}
+            if(_updatePromptOpen||!Config.AutoUpdate)return;
+            OpenUpdatePrompt();
         }));
     }
     private void Place()
