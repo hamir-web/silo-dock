@@ -29,6 +29,8 @@ internal sealed class DockWindow:GlassWindow
     private readonly List<(DockItem Item,Border Tile)> _tileLookup=new();
     private int _hoverIndex=-1;
     private int _hoverApplied=-1;
+    private long _lastFileDrag;
+    private readonly TranslateTransform _nudge=new();
     private readonly Forms.NotifyIcon _tray;
     private Forms.Screen _screen;
     private bool _expanded;
@@ -79,6 +81,7 @@ internal sealed class DockWindow:GlassWindow
         _outer.CornerRadius=EdgeRadius();
         _outer.Margin=new Thickness(0);
         _host=new Grid();
+        _host.RenderTransform=_nudge;
         _host.Children.Add(_dockGrid);
         _outer.Child=_host;
         _root=new Grid();
@@ -531,8 +534,8 @@ internal sealed class DockWindow:GlassWindow
         =>new(){Color=Ui.BorderColor(Config),ShadowDepth=0,BlurRadius=5,Opacity=1};
     private void HoverTile(int index)
     {
-        // Hover motion only once the dock is fully open.
-        if(_progress<.995)return;
+        // Hover motion only once the dock is fully open, and never under a file drag.
+        if(_progress<.995||Environment.TickCount64-_lastFileDrag<450)return;
         var hovered=_tiles.FirstOrDefault(t=>t.Index==index);
         foreach(var entry in _tiles)
         {
@@ -688,14 +691,30 @@ internal sealed class DockWindow:GlassWindow
             e.Effects=e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:
                 e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
             e.Handled=true;Touch();
+            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
         };
         tile.Drop+=(_,e)=>{e.Handled=true;TileDrop(item,e,tile);};
+    }
+    // A file drag from the desktop gets a soft 10px "drop here" bounce instead of the
+    // busy per-icon hover motion, repeated while the drag hovers the dock.
+    private void InviteDrop()
+    {
+        var now=Environment.TickCount64;
+        if(now-_lastFileDrag<450)return;
+        _lastFileDrag=now;
+        double direction=Config.Edge=="Right"?-1:1;
+        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(420)};
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(0),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(direction*10,KeyTime.FromPercent(.4),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(1),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
+        _nudge.BeginAnimation(TranslateTransform.XProperty,frames);
     }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
         e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
             e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:DragDropEffects.None;
         e.Handled=true;Touch();
+        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
     }
     private void OnRootDrop(object sender,DragEventArgs e)
     {
@@ -1105,7 +1124,9 @@ internal sealed class DockWindow:GlassWindow
         near &= point.Y>=window.Top && point.Y<=window.Bottom;
         var now=Environment.TickCount64;
         bool wasExpanded=_expanded;
-        if(inside||near){_expanded=true;_lastTouch=now;}
+        bool fileDrag=now-_lastFileDrag<450;
+        if(fileDrag){_expanded=true;_lastTouch=now;}
+        else if(inside||near){_expanded=true;_lastTouch=now;}
         else if(!Config.AlwaysVisible&&!_holding&&now-_lastTouch>Config.HideDelayMs)_expanded=false;
         else if(Config.AlwaysVisible)_expanded=true;
         if(_pulse)_lastTouch=now;
