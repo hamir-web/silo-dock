@@ -51,6 +51,8 @@ internal sealed class DockWindow:GlassWindow
     private bool _dragArmed;
     private long _lastDragEnd;
     private bool _dragOutside;
+    private DragGhostWindow? _floatGhost;
+    private double _extBaseHeight;
     private readonly HashSet<DockItem> _freshGroups=new();
     private bool _idleNoticeShown;
     private long _lastUpdateProbe;
@@ -706,22 +708,20 @@ internal sealed class DockWindow:GlassWindow
         if(!_dragMode||_dragGhost==null)return;
         var point=e.GetPosition(_root);
         bool outside=point.X<0||point.Y<0||point.X>_root.ActualWidth||point.Y>_root.ActualHeight;
-        if(_dragGhost.RenderTransform is TranslateTransform tr)
+        if(_dragGhost.RenderTransform is TranslateTransform tr){tr.X=point.X-_dragGhost.Width/2;tr.Y=point.Y-_dragGhost.Height/2;}
+        if(outside)
         {
-            double gx=point.X-_dragGhost.Width/2,gy=point.Y-_dragGhost.Height/2;
-            if(outside)
-            {
-                gx=Math.Max(6,Math.Min(_root.ActualWidth-_dragGhost.Width-6,gx));
-                gy=Math.Max(6,Math.Min(_root.ActualHeight-_dragGhost.Height-6,gy));
-            }
-            tr.X=gx;tr.Y=gy;
+            if(_floatGhost==null)_floatGhost=new DragGhostWindow();
+            _floatGhost.ShowGhost(_dragGhost.Background,_dragGhost.Width,_dragGhost.Height,true);
+            var dpi=VisualTreeHelper.GetDpi(this);
+            var screen=PointToScreen(point);
+            _floatGhost.MoveToScreen(screen.X,screen.Y,_dragGhost.Width*dpi.DpiScaleX,_dragGhost.Height*dpi.DpiScaleY);
         }
-            if(outside!=_dragOutside)
+        else if(_floatGhost!=null&&_floatGhost.IsVisible)_floatGhost.Hide();
+        if(outside!=_dragOutside)
         {
             _dragOutside=outside;
-            _dragGhost.Opacity=outside?.55:.95;
-            _dragGhost.BorderThickness=outside?new Thickness(2):new Thickness(0);
-            _dragGhost.BorderBrush=outside?Ui.Brush(System.Windows.Media.Color.FromRgb(226,84,84)):null;
+            _dragGhost.Opacity=outside?0:.95;
             if(outside)foreach(var e2 in _tiles)Animate(e2.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         }
         if(outside){_groupHoldTarget=null;_groupHoldStart=0;return;}
@@ -752,6 +752,7 @@ internal sealed class DockWindow:GlassWindow
         if(source==null||ReferenceEquals(source,target))return;
         var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
         if(ghost!=null)_root.Children.Remove(ghost);
+        if(_floatGhost!=null&&_floatGhost.IsVisible)_floatGhost.Hide();
         if(Mouse.Captured!=null)Mouse.Capture(null);
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
@@ -809,10 +810,11 @@ internal sealed class DockWindow:GlassWindow
     {
         var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
         if(ghost!=null)_root.Children.Remove(ghost);
+        if(_floatGhost!=null&&_floatGhost.IsVisible)_floatGhost.Hide();
         if(Mouse.Captured!=null)Mouse.Capture(null);
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
-        _dragItem=null;_dragTargetItem=null;_holding=false;Touch();
+        _dragItem=null;_dragTargetItem=null;_holding=false;_dragOutside=false;Touch();
         if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
     }
     private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
@@ -822,6 +824,7 @@ internal sealed class DockWindow:GlassWindow
         var point=e.GetPosition(_root);
         var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
         if(ghost!=null)_root.Children.Remove(ghost);
+        if(_floatGhost!=null&&_floatGhost.IsVisible)_floatGhost.Hide();
         if(Mouse.Captured!=null)Mouse.Capture(null);
         if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
         foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
@@ -1031,6 +1034,7 @@ internal sealed class DockWindow:GlassWindow
             catch{}
         }
         if(index==_extDropIndex)return;
+        if(_extDropIndex<0){_extBaseHeight=Height;Height=_extBaseHeight+TileSize;}
         _extDropIndex=index;
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,entry.Index>=index?TileSize:0,120,EasingMode.EaseOut);
     }
@@ -1038,6 +1042,7 @@ internal sealed class DockWindow:GlassWindow
     {
         if(_extGhost==null&&_extDropIndex<0)return;
         if(_extGhost!=null){_root.Children.Remove(_extGhost);_extGhost=null;}
+        if(_extBaseHeight>0){Height=_extBaseHeight;_extBaseHeight=0;}
         _extDropIndex=-1;
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,120,EasingMode.EaseOut);
     }
@@ -1396,7 +1401,8 @@ internal sealed class DockWindow:GlassWindow
             else{collapsedX=_screen.Bounds.Left-pw+HandlePx;expandedX=_screen.Bounds.Left-_padLeftPx;}
             bool sliding=Config.AnimationStyle is "Slide" or "Both";
             int expectedX=sliding?collapsedX+(int)Math.Round((expandedX-collapsedX)*_progress):(_progress<=0.001?collapsedX:expandedX);
-            int expectedY=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-ph)/2);
+            int slot=_extDropIndex>=0?(int)TileSize:0;
+            int expectedY=_screen.WorkingArea.Top+Math.Max(0,(_screen.WorkingArea.Height-(ph-slot))/2);
             if(Math.Abs(window.Left-expectedX)>2||Math.Abs(window.Top-expectedY)>2)Place();
             // Self-heal: a glass capture that never finished must not leave the
             // whole window invisible, and the dock must stay above other windows.
@@ -1490,7 +1496,8 @@ internal sealed class DockWindow:GlassWindow
         int x=slide?collapsedX+(int)Math.Round((expandedX-collapsedX)*_progress)
                    :(_progress<=0.001?collapsedX:expandedX);
         _outer.Opacity=fade?Math.Clamp(_progress,0,1):1.0;
-        int y=working.Top+Math.Max(0,(working.Height-ph)/2);
+        int slot=_extDropIndex>=0?(int)TileSize:0;
+        int y=working.Top+Math.Max(0,(working.Height-(ph-slot))/2);
         Native.Move(h,x,y);
         SyncGlass();
         UpdateIndicators();
