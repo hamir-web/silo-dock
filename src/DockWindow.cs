@@ -6,6 +6,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
 using Forms=System.Windows.Forms;
 using WpfImage=System.Windows.Controls.Image;
 
@@ -50,6 +51,7 @@ internal sealed class DockWindow:GlassWindow
     private bool _dragArmed;
     private long _lastDragEnd;
     private bool _dragOutside;
+    private readonly HashSet<DockItem> _freshGroups=new();
     private bool _idleNoticeShown;
     private long _lastUpdateProbe;
     private long _lastPositionCheck;
@@ -681,12 +683,16 @@ internal sealed class DockWindow:GlassWindow
         if(entry.Tile==null)return false;
         _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;_dragOutside=false;
         foreach(var e in _tiles){e.Scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);e.Scale.ScaleX=1;e.Scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);e.Scale.ScaleY=1;e.Shift.BeginAnimation(TranslateTransform.YProperty,null);e.Shift.Y=0;}
+        var dpi=VisualTreeHelper.GetDpi(border);
+        var snapshot=new RenderTargetBitmap(Math.Max(1,(int)Math.Ceiling(border.ActualWidth*dpi.DpiScaleX)),Math.Max(1,(int)Math.Ceiling(border.ActualHeight*dpi.DpiScaleY)),
+            dpi.PixelsPerInchX,dpi.PixelsPerInchY,PixelFormats.Pbgra32);
+        snapshot.Render(border);
         _dragGhost=new Border{Width=border.ActualWidth,Height=border.ActualHeight,CornerRadius=new CornerRadius(10),
-            Background=new VisualBrush(border),Opacity=.82,IsHitTestVisible=false,
+            Background=new ImageBrush(snapshot),Opacity=.9,IsHitTestVisible=false,
             HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
             RenderTransform=new TranslateTransform()};
         _root.Children.Add(_dragGhost);
-        border.Opacity=.35;
+        border.Opacity=0;
         var start=border.TransformToAncestor(_root).TransformBounds(new Rect(0,0,border.ActualWidth,border.ActualHeight));
         if(_dragGhost.RenderTransform is TranslateTransform init){init.X=start.X;init.Y=start.Y;}
         Mouse.Capture(_root,CaptureMode.SubTree);
@@ -707,10 +713,10 @@ internal sealed class DockWindow:GlassWindow
             }
             tr.X=gx;tr.Y=gy;
         }
-        if(outside!=_dragOutside)
+            if(outside!=_dragOutside)
         {
             _dragOutside=outside;
-            _dragGhost.Opacity=outside?.5:.82;
+            _dragGhost.Opacity=outside?.55:.95;
             _dragGhost.BorderThickness=outside?new Thickness(2):new Thickness(0);
             _dragGhost.BorderBrush=outside?Ui.Brush(System.Windows.Media.Color.FromRgb(226,84,84)):null;
             if(outside)foreach(var e2 in _tiles)Animate(e2.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
@@ -827,6 +833,7 @@ internal sealed class DockWindow:GlassWindow
             {
                 droppedParent.Remove(dropped);
                 CleanupGroups();SaveAndRefresh();Touch();
+                Dispatcher.BeginInvoke(new Action(()=>DesktopLinks.OfferShortcuts(this,Config,dropped)),System.Windows.Threading.DispatcherPriority.Background);
             }
             return;
         }
@@ -1086,10 +1093,26 @@ internal sealed class DockWindow:GlassWindow
     }
     private void CleanupGroups()
     {
-        // Named folders remain present even when their last app is moved out.
+        static void Prune(List<DockItem> list,HashSet<DockItem> fresh)
+        {
+            for(int i=list.Count-1;i>=0;i--)
+            {
+                var item=list[i];
+                if(item.Kind!="Group")continue;
+                Prune(item.Children,fresh);
+                if(item.Children.Count==0)
+                {
+                    // A group with no members left is removed instead of staying as an empty folder.
+                    if(!fresh.Contains(item))list.RemoveAt(i);
+                }
+                else fresh.Remove(item);
+            }
+        }
+        Prune(Config.Items,_freshGroups);
     }
     internal void SaveAndRefresh()
     {
+        CleanupGroups();
         try{ConfigStore.Save(Config);}catch(Exception ex){Ui.Message(this,"Could not save settings:\n"+ex.Message);}
         Rebuild();Touch();
     }
@@ -1258,7 +1281,7 @@ internal sealed class DockWindow:GlassWindow
     internal void CreateGroup()
     {
         var name=PromptWindow.Ask(this,"New group name","My tools");
-        if(name!=null){Config.Items.Add(new DockItem{Kind="Group",Name=name});SaveAndRefresh();}
+        if(name!=null){var created=new DockItem{Kind="Group",Name=name};_freshGroups.Add(created);Config.Items.Add(created);SaveAndRefresh();}
     }
     internal void CreateSection()
     {
