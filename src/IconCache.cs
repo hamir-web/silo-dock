@@ -151,6 +151,11 @@ internal static class IconCache
             var file=Environment.ExpandEnvironmentVariables(location.ToString().Trim().Trim('"'));
             if(File.Exists(file))
             {
+                if(file.EndsWith(".ico",StringComparison.OrdinalIgnoreCase))
+                {
+                    var ico=FromIcoFile(file);
+                    if(ico!=null)return ico;
+                }
                 var found=ExtractLarge(file,index);
                 if(found!=null)return found;
                 found=Extract(file,index);
@@ -169,6 +174,15 @@ internal static class IconCache
         catch{}
         finally{if(obj!=null && Marshal.IsComObject(obj))Marshal.FinalReleaseComObject(obj);}
         return null;
+    }
+    private static ImageSource? FromIcoFile(string file)
+    {
+        try
+        {
+            using var icon=new System.Drawing.Icon(file,new System.Drawing.Size(256,256));
+            return FromHicon(icon.Handle);
+        }
+        catch{return null;}
     }
     private static ImageSource? ExtractLarge(string file,int index)
     {

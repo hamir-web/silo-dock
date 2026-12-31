@@ -35,8 +35,8 @@ public sealed class DockConfig
     public string Edge { get; set; } = "Right";
     public string Theme { get; set; } = "Silo";
     public bool AlwaysVisible { get; set; }
-    public int DockWidth { get; set; } = 96;
-    public int IconSize { get; set; } = 48;
+    public int DockWidth { get; set; } = 85;
+    public int IconSize { get; set; } = 40;
     public int GlassOpacity { get; set; } = 88;
     public int BlurStrength { get; set; } = 24;
     public int CornerRadius { get; set; } = 8;

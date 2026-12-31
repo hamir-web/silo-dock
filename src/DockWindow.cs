@@ -772,12 +772,9 @@ internal sealed class DockWindow:GlassWindow
             try{path=Path.GetFullPath(value);}catch{continue;}
             if(!File.Exists(path)&&!Directory.Exists(path))continue;
             var label=System.IO.Path.GetFileNameWithoutExtension(path.TrimEnd('\\','/'));
-            // A shortcut points at the real program/folder — keep that native location.
-            if(string.Equals(System.IO.Path.GetExtension(path),".lnk",StringComparison.OrdinalIgnoreCase))
-            {
-                var target=DesktopLinks.ResolveShortcut(path);
-                if(!string.IsNullOrWhiteSpace(target)&&(File.Exists(target)||Directory.Exists(target)))path=target;
-            }
+            // Keep the shortcut itself: web-app shortcuts (Chrome/Edge --app-id) and
+            // store links only launch correctly through the .lnk, and it carries the
+            // icon location the target exe does not have.
             if(Exists(path))continue;
             var entry=new DockItem{Kind="App",Name=label,Path=path};
             if(group!=null)group.Children.Add(entry);else Config.Items.Add(entry);
