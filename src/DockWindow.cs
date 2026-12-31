@@ -727,27 +727,8 @@ internal sealed class DockWindow:GlassWindow
     }
     // While an icon is held for moving (or a file is dragged to the dock) the edge
     // handle itself pulses softly so the eye is drawn to the dock's place at the edge.
-    private void StartHeartbeat()
-    {
-        if(_edgePulsing)return;
-        _edgePulsing=true;
-        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1100),RepeatBehavior=RepeatBehavior.Forever};
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(0),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1.35,KeyTime.FromPercent(.3),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(.6),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1.15,KeyTime.FromPercent(.78),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(1),new SineEase{EasingMode=EasingMode.EaseInOut}));
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,frames);
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,frames);
-    }
-    private void StopHeartbeat()
-    {
-        if(!_edgePulsing)return;
-        _edgePulsing=false;
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,null);
-        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,null);
-        _edgePulse.ScaleX=1;_edgePulse.ScaleY=1;
-    }
+    private void StartHeartbeat(){}
+    private void StopHeartbeat(){}
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
         e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
