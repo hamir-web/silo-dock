@@ -774,7 +774,9 @@ internal sealed class DockWindow:GlassWindow
             var label=System.IO.Path.GetFileNameWithoutExtension(path.TrimEnd('\\','/'));
             // Keep the shortcut itself: web-app shortcuts (Chrome/Edge --app-id) and
             // store links only launch correctly through the .lnk, and it carries the
-            // icon location the target exe does not have.
+            // icon location the target exe does not have. Store our own copy so the
+            // dock keeps working after the desktop shortcut is removed.
+            if(string.Equals(System.IO.Path.GetExtension(path),".lnk",StringComparison.OrdinalIgnoreCase))path=DesktopLinks.ImportShortcut(path);
             if(Exists(path))continue;
             var entry=new DockItem{Kind="App",Name=label,Path=path};
             if(group!=null)group.Children.Add(entry);else Config.Items.Add(entry);
@@ -790,8 +792,10 @@ internal sealed class DockWindow:GlassWindow
         var added=new List<DockItem>();
         foreach(var app in apps)
         {
-            if(string.IsNullOrWhiteSpace(app.Path)||Exists(app.Path))continue;
-            var item=new DockItem{Kind="App",Name=app.Name,Path=app.Path};
+            if(string.IsNullOrWhiteSpace(app.Path))continue;
+            var path=app.Path.EndsWith(".lnk",StringComparison.OrdinalIgnoreCase)?DesktopLinks.ImportShortcut(app.Path):app.Path;
+            if(Exists(path))continue;
+            var item=new DockItem{Kind="App",Name=app.Name,Path=path};
             if(group!=null)group.Children.Add(item);else Config.Items.Add(item);
             added.Add(item);changed=true;
         }
