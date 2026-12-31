@@ -30,6 +30,8 @@ internal sealed class DockWindow:GlassWindow
     private int _hoverIndex=-1;
     private int _hoverApplied=-1;
     private long _lastFileDrag;
+    private long _fileDragSince;
+    private long _lastInvite;
     private readonly TranslateTransform _nudge=new();
     private readonly Forms.NotifyIcon _tray;
     private Forms.Screen _screen;
@@ -81,12 +83,12 @@ internal sealed class DockWindow:GlassWindow
         _outer.CornerRadius=EdgeRadius();
         _outer.Margin=new Thickness(0);
         _host=new Grid();
-        _host.RenderTransform=_nudge;
         _host.Children.Add(_dockGrid);
         _outer.Child=_host;
         _root=new Grid();
         _root.Children.Add(_shadow);
         _root.Children.Add(_outer);
+        _root.RenderTransform=_nudge;
         Content=_root;
         _outer.MouseEnter+=(_,_)=>Touch();
         _root.PreviewMouseMove+=OnDockDragMove;
@@ -631,6 +633,16 @@ internal sealed class DockWindow:GlassWindow
         }
         return default;
     }
+    // Escape aborts an icon drag and puts the icon back where it was.
+    private void CancelDockDrag()
+    {
+        var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
+        if(ghost!=null)_root.Children.Remove(ghost);
+        if(Mouse.Captured!=null)Mouse.Capture(null);
+        foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
+        foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
+        _dragItem=null;_dragTargetItem=null;_holding=false;Touch();
+    }
     private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
     {
         if(!_dragMode)return;
@@ -690,31 +702,46 @@ internal sealed class DockWindow:GlassWindow
         {
             e.Effects=e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:
                 e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
-            e.Handled=true;Touch();
-            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
+            e.Handled=true;
+            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();else Touch();
         };
         tile.Drop+=(_,e)=>{e.Handled=true;TileDrop(item,e,tile);};
     }
     // A file drag from the desktop gets a soft 10px "drop here" bounce instead of the
     // busy per-icon hover motion, repeated while the drag hovers the dock.
+    // A file drag from the desktop: while the dock is closed it only peeks 10px in
+    // and out to call the user over; once the dock is open the yellow edge indicator
+    // breathes in place instead of bouncing the whole dock.
     private void InviteDrop()
     {
         var now=Environment.TickCount64;
-        if(now-_lastFileDrag<450)return;
+        if(_fileDragSince==0)_fileDragSince=now;
         _lastFileDrag=now;
+        if(now-_lastInvite<450)return;
+        _lastInvite=now;
+        if(_progress>=.02){PulseIndicator();return;}
         double direction=Config.Edge=="Right"?-1:1;
-        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(420)};
+        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(400)};
         frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(0),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(direction*10,KeyTime.FromPercent(.4),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(direction*10,KeyTime.FromPercent(.45),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
         frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(1),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
         _nudge.BeginAnimation(TranslateTransform.XProperty,frames);
+    }
+    private void PulseIndicator()
+    {
+        if(_outerIndicator==null)return;
+        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(560)};
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(0),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(78,KeyTime.FromPercent(.5),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(1),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
+        _outerIndicator.BeginAnimation(FrameworkElement.HeightProperty,frames);
     }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
         e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
             e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:DragDropEffects.None;
-        e.Handled=true;Touch();
-        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
+        e.Handled=true;
+        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();else Touch();
     }
     private void OnRootDrop(object sender,DragEventArgs e)
     {
@@ -1125,12 +1152,14 @@ internal sealed class DockWindow:GlassWindow
         var now=Environment.TickCount64;
         bool wasExpanded=_expanded;
         bool fileDrag=now-_lastFileDrag<450;
-        if(fileDrag){_expanded=true;_lastTouch=now;}
-        else if(inside||near){_expanded=true;_lastTouch=now;}
+        if(!fileDrag)_fileDragSince=0;
+        if(fileDrag&&now-_fileDragSince>600){_expanded=true;_lastTouch=now;}
+        else if(!fileDrag&&(inside||near)){_expanded=true;_lastTouch=now;}
         else if(!Config.AlwaysVisible&&!_holding&&now-_lastTouch>Config.HideDelayMs)_expanded=false;
         else if(Config.AlwaysVisible)_expanded=true;
         if(_pulse)_lastTouch=now;
         if(!_expanded&&_group!=null)_group.Close();
+        if(_dragMode&&Keyboard.IsKeyDown(Key.Escape))CancelDockDrag();
         if(_expanded&&!wasExpanded)RequestGlassCapture();
         if(_progress>=.995&&_hoverIndex>=0&&_hoverApplied!=_hoverIndex){_hoverApplied=_hoverIndex;HoverTile(_hoverIndex);}
         var target=_expanded?1.0:(_pulse?0.12:0.0);
