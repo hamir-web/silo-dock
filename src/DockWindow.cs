@@ -683,7 +683,7 @@ internal sealed class DockWindow:GlassWindow
         if(tile is not Border border)return false;
         var entry=_tiles.FirstOrDefault(t=>ReferenceEquals(t.Tile,border));
         if(entry.Tile==null)return false;
-        _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;_dragOutside=false;
+        _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;_dragOutside=false;_groupHoldTarget=null;_groupHoldStart=0;
         foreach(var e in _tiles){e.Scale.BeginAnimation(ScaleTransform.ScaleXProperty,null);e.Scale.ScaleX=1;e.Scale.BeginAnimation(ScaleTransform.ScaleYProperty,null);e.Scale.ScaleY=1;e.Shift.BeginAnimation(TranslateTransform.YProperty,null);e.Shift.Y=0;}
         var dpi=VisualTreeHelper.GetDpi(border);
         var snapshot=new RenderTargetBitmap(Math.Max(1,(int)Math.Ceiling(border.ActualWidth*dpi.DpiScaleX)),Math.Max(1,(int)Math.Ceiling(border.ActualHeight*dpi.DpiScaleY)),
@@ -725,11 +725,12 @@ internal sealed class DockWindow:GlassWindow
             if(outside)foreach(var e2 in _tiles)Animate(e2.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         }
         if(outside){_groupHoldTarget=null;_groupHoldStart=0;return;}
-        if(_dragTargetItem==null){var first=FindEntryAt(point,_dragItem);if(first.Tile!=null){PreviewReorderGap(first.Index);}}
         var hit=FindEntryAt(point,_dragItem);
-        if(hit.Tile==null){_groupHoldTarget=null;_groupHoldStart=0;return;}
+        // While the gap preview moves the tile out from under the cursor nothing is
+        // hit here; the pending group hold must survive that, so it is kept.
+        if(hit.Tile==null)return;
         var target=hit.Tile.Tag as DockItem;
-        if(target==null){_groupHoldTarget=null;_groupHoldStart=0;return;}
+        if(target==null)return;
         var now=Environment.TickCount64;
         if(!ReferenceEquals(target,_dragTargetItem))
         {
@@ -738,10 +739,9 @@ internal sealed class DockWindow:GlassWindow
             _groupHoldTarget=target;_groupHoldStart=now;
             return;
         }
-        if(_groupHoldTarget!=null&&ReferenceEquals(_groupHoldTarget,target)&&_groupHoldStart>0&&now-_groupHoldStart>=1000)
+        if(_groupHoldTarget==null||!ReferenceEquals(_groupHoldTarget,target)||_groupHoldStart==0)
         {
-            _groupHoldStart=0;
-            CompleteHold(target);
+            _groupHoldTarget=target;_groupHoldStart=now;
         }
     }
     // Keeping an icon over another one for a second groups them; keeping it over a
@@ -814,7 +814,7 @@ internal sealed class DockWindow:GlassWindow
         if(Mouse.Captured!=null)Mouse.Capture(null);
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
-        _dragItem=null;_dragTargetItem=null;_holding=false;_dragOutside=false;Touch();
+        _dragItem=null;_dragTargetItem=null;_holding=false;_dragOutside=false;_groupHoldTarget=null;_groupHoldStart=0;Touch();
         if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
     }
     private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
@@ -829,7 +829,7 @@ internal sealed class DockWindow:GlassWindow
         if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
         foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
-        var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;_dragOutside=false;Touch();
+        var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;_dragOutside=false;_groupHoldTarget=null;_groupHoldStart=0;Touch();
         if(source==null)return;
         if(point.X<-2||point.Y<-2||point.X>_root.ActualWidth+2||point.Y>_root.ActualHeight+2)
         {
@@ -847,7 +847,11 @@ internal sealed class DockWindow:GlassWindow
         var target=targetHit.Tile!=null?targetHit.Tile.Tag as DockItem:_dragTargetItem;
         if(target==null||ReferenceEquals(target,source))return;
         if(!Config.Items.Contains(source)||!Config.Items.Contains(target))return;
-        var tb=targetHit.Tile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,targetHit.Tile.ActualWidth,targetHit.Tile.ActualHeight));
+        // The pointer often ends over the gap rather than a tile, so fall back to the
+        // remembered target and read the bounds from its own tile.
+        var boundsTile=targetHit.Tile??_tileLookup.FirstOrDefault(t=>ReferenceEquals(t.Item,target)).Tile;
+        if(boundsTile==null)return;
+        var tb=boundsTile.TransformToAncestor(_root).TransformBounds(new Rect(0,0,boundsTile.ActualWidth,boundsTile.ActualHeight));
         bool after=point.Y>tb.Top+tb.Height/2;
         Config.Items.Remove(source);
         int index=Config.Items.IndexOf(target);
