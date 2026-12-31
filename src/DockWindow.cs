@@ -709,7 +709,8 @@ internal sealed class DockWindow:GlassWindow
             e.Effects=e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:
                 e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;
             e.Handled=true;
-            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();else Touch();
+            if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
+            Touch();
         };
         tile.Drop+=(_,e)=>{e.Handled=true;TileDrop(item,e,tile);};
     }
@@ -734,7 +735,8 @@ internal sealed class DockWindow:GlassWindow
         e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
             e.Data.GetDataPresent("HamirDock.Internal")?DragDropEffects.Move:DragDropEffects.None;
         e.Handled=true;
-        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();else Touch();
+        if(e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))InviteDrop();
+        Touch();
     }
     private void OnRootDrop(object sender,DragEventArgs e)
     {
@@ -1146,8 +1148,7 @@ internal sealed class DockWindow:GlassWindow
         bool wasExpanded=_expanded;
         bool fileDrag=now-_lastFileDrag<450;
         if(!fileDrag){_fileDragSince=0;if(!_dragMode)StopHeartbeat();}
-        if(fileDrag&&now-_fileDragSince>600){_expanded=true;_lastTouch=now;}
-        else if(!fileDrag&&(inside||near)){_expanded=true;_lastTouch=now;}
+        if(inside||near){_expanded=true;_lastTouch=now;}
         else if(!Config.AlwaysVisible&&!_holding&&now-_lastTouch>Config.HideDelayMs)_expanded=false;
         else if(Config.AlwaysVisible)_expanded=true;
         if(_pulse)_lastTouch=now;
