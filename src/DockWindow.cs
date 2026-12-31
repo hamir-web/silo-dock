@@ -720,7 +720,8 @@ internal sealed class DockWindow:GlassWindow
         if(now-_lastInvite<450)return;
         _lastInvite=now;
         if(_progress>=.02){PulseIndicator();return;}
-        double direction=Config.Edge=="Right"?-1:1;
+        // Bounce towards the outside of the screen edge, never into the screen.
+        double direction=Config.Edge=="Right"?1:-1;
         var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(400)};
         frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(0),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
         frames.KeyFrames.Add(new EasingDoubleKeyFrame(direction*10,KeyTime.FromPercent(.45),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
