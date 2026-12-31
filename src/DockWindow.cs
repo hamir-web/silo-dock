@@ -33,6 +33,8 @@ internal sealed class DockWindow:GlassWindow
     private long _fileDragSince;
     private long _lastInvite;
     private readonly TranslateTransform _nudge=new();
+    private readonly TranslateTransform _heartShift=new();
+    private bool _heartbeat;
     private readonly Forms.NotifyIcon _tray;
     private Forms.Screen _screen;
     private bool _expanded;
@@ -309,7 +311,7 @@ internal sealed class DockWindow:GlassWindow
             CornerRadius=new CornerRadius(2),
             HorizontalAlignment=Config.Edge=="Right"?HorizontalAlignment.Left:HorizontalAlignment.Right,
             Margin=Config.Edge=="Right"?new Thickness(-2,0,0,0):new Thickness(0,0,-2,0),
-            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false};
+            VerticalAlignment=VerticalAlignment.Center,IsHitTestVisible=false,RenderTransform=_heartShift};
         Grid.SetRowSpan(_outerIndicator,3);_dockGrid.Children.Add(_outerIndicator);
         UpdateIndicators();
         ApplyWinterDecor();
@@ -584,6 +586,7 @@ internal sealed class DockWindow:GlassWindow
         var entry=_tiles.FirstOrDefault(t=>ReferenceEquals(t.Tile,border));
         if(entry.Tile==null)return false;
         _dragMode=true;_dragItem=item;_dragFromIndex=entry.Index;_dragTargetItem=null;_holding=true;
+        StartHeartbeat();
         _dragGhost=new Border{Width=border.ActualWidth,Height=border.ActualHeight,CornerRadius=new CornerRadius(10),
             Background=new VisualBrush(border),Opacity=.82,IsHitTestVisible=false,
             HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top,
@@ -642,6 +645,7 @@ internal sealed class DockWindow:GlassWindow
         foreach(var entry in _tiles)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         foreach(var pair in _tileLookup)pair.Tile.Opacity=1;
         _dragItem=null;_dragTargetItem=null;_holding=false;Touch();
+        if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
     }
     private void OnDockDragEnd(object sender,MouseButtonEventArgs e)
     {
@@ -650,6 +654,7 @@ internal sealed class DockWindow:GlassWindow
         var ghost=_dragGhost;_dragGhost=null;_dragMode=false;
         if(ghost!=null)_root.Children.Remove(ghost);
         if(Mouse.Captured!=null)Mouse.Capture(null);
+        if(Environment.TickCount64-_lastFileDrag>=450)StopHeartbeat();
         foreach(var entry in _tiles)if(entry.Index!=_dragFromIndex)Animate(entry.Shift,TranslateTransform.YProperty,0,140,EasingMode.EaseOut);
         var source=_dragItem;_dragItem=null;_dragTargetItem=null;_holding=false;Touch();
         if(source==null)return;
@@ -717,25 +722,28 @@ internal sealed class DockWindow:GlassWindow
         var now=Environment.TickCount64;
         if(_fileDragSince==0)_fileDragSince=now;
         _lastFileDrag=now;
-        if(now-_lastInvite<450)return;
-        _lastInvite=now;
-        if(_progress>=.02){PulseIndicator();return;}
-        // Bounce towards the outside of the screen edge, never into the screen.
-        double direction=Config.Edge=="Right"?1:-1;
-        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(400)};
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(0),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(direction*10,KeyTime.FromPercent(.45),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(1),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
-        _nudge.BeginAnimation(TranslateTransform.XProperty,frames);
+        StartHeartbeat();
     }
-    private void PulseIndicator()
+    // A soft heartbeat on the yellow edge indicator: nudges up and down a few pixels
+    // to draw the eye while an icon is being held for moving.
+    private void StartHeartbeat()
     {
-        if(_outerIndicator==null)return;
-        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(560)};
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(0),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(78,KeyTime.FromPercent(.5),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
-        frames.KeyFrames.Add(new EasingDoubleKeyFrame(55,KeyTime.FromPercent(1),new QuadraticEase{EasingMode=EasingMode.EaseInOut}));
-        _outerIndicator.BeginAnimation(FrameworkElement.HeightProperty,frames);
+        if(_heartbeat)return;
+        _heartbeat=true;
+        var frames=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1500),RepeatBehavior=RepeatBehavior.Forever};
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(0),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(-6,KeyTime.FromPercent(.25),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(.5),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(6,KeyTime.FromPercent(.75),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        frames.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromPercent(1),new SineEase{EasingMode=EasingMode.EaseInOut}));
+        _heartShift.BeginAnimation(TranslateTransform.YProperty,frames);
+    }
+    private void StopHeartbeat()
+    {
+        if(!_heartbeat)return;
+        _heartbeat=false;
+        _heartShift.BeginAnimation(TranslateTransform.YProperty,null);
+        _heartShift.Y=0;
     }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
@@ -1153,7 +1161,7 @@ internal sealed class DockWindow:GlassWindow
         var now=Environment.TickCount64;
         bool wasExpanded=_expanded;
         bool fileDrag=now-_lastFileDrag<450;
-        if(!fileDrag)_fileDragSince=0;
+        if(!fileDrag){_fileDragSince=0;if(!_dragMode)StopHeartbeat();}
         if(fileDrag&&now-_fileDragSince>600){_expanded=true;_lastTouch=now;}
         else if(!fileDrag&&(inside||near)){_expanded=true;_lastTouch=now;}
         else if(!Config.AlwaysVisible&&!_holding&&now-_lastTouch>Config.HideDelayMs)_expanded=false;
