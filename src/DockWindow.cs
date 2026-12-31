@@ -717,6 +717,29 @@ internal sealed class DockWindow:GlassWindow
     // handle itself pulses softly so the eye is drawn to the dock's place at the edge.
     private void StartHeartbeat(){}
     private void StopHeartbeat(){}
+    // The yellow edge handle that marks where the hidden dock lives pulses softly.
+    private void StartEdgePulse()
+    {
+        if(_edgePulsing)return;
+        _edgePulsing=true;
+        var ease=new SineEase{EasingMode=EasingMode.EaseInOut};
+        var beat=new DoubleAnimationUsingKeyFrames{Duration=TimeSpan.FromMilliseconds(1400),RepeatBehavior=RepeatBehavior.Forever};
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(0),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1.32,KeyTime.FromPercent(.3),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(.6),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1.15,KeyTime.FromPercent(.78),ease));
+        beat.KeyFrames.Add(new EasingDoubleKeyFrame(1,KeyTime.FromPercent(1),ease));
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,beat);
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,beat);
+    }
+    private void StopEdgePulse()
+    {
+        if(!_edgePulsing)return;
+        _edgePulsing=false;
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleXProperty,null);
+        _edgePulse.BeginAnimation(ScaleTransform.ScaleYProperty,null);
+        _edgePulse.ScaleX=1;_edgePulse.ScaleY=1;
+    }
     private void OnRootDragOver(object sender,DragEventArgs e)
     {
         e.Effects=e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)?DragDropEffects.Copy:
@@ -1197,6 +1220,7 @@ internal sealed class DockWindow:GlassWindow
     private void UpdateIndicators()
     {
         if(_edgeHandle!=null)_edgeHandle.Opacity=Math.Clamp(1-_progress*3,0,1);
+        if(_progress<.02)StartEdgePulse();else StopEdgePulse();
         if(_outerIndicator!=null)_outerIndicator.Opacity=Math.Clamp((_progress-.7)*3.34,0,1);
         _outer.Opacity=Math.Clamp(_linear*2.4,0,1);
         var collapsed=_progress<0.02;
